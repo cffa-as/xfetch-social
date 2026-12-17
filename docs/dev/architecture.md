@@ -616,12 +616,13 @@ go run ./e2e \
   --base-url http://127.0.0.1 \
   --config deploy/config/xfetch-social.yaml \
   --weibo-cookie-file /path/to/weibo_cookie.txt \
-  --xiaohongshu-cookie-file /path/to/xiaohongshu_cookie.txt
+  --xiaohongshu-cookie-file /path/to/xiaohongshu_cookie.txt \
+  --maimai-cookie-file /path/to/maimai_cookie.txt
 ```
 
-- 通过已启动服务的 `/v1/scrape` 验证 B 站用户/综合搜索、微博用户/内容搜索、小红书搜索；
+- 通过已启动服务的 `/v1/scrape` 验证 B 站用户/综合搜索、微博用户/内容搜索、小红书搜索、脉脉 feed 搜索；
 - 验证通用企业官网：example.com 的 HTTP/auto 模式、anthropic.com/pricing 的重定向与 auto 模式、apple.com.cn 的浏览器模式；
-- B 站和企业官网用例不需要 Cookie；微博、小红书用例通过可选 Cookie 文件注入，未提供时跳过；
+- B 站和企业官网用例不需要 Cookie；微博、小红书、脉脉用例通过可选 Cookie 文件注入，未提供时跳过；
 - 只记录用例名、状态码、`used_mode` 和解析数量，不打印 token、Cookie 和 HTML 正文。
 
 ### 功能验收样本

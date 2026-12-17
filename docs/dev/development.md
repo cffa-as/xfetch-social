@@ -74,7 +74,8 @@ go run ./e2e \
   --base-url http://127.0.0.1 \
   --config deploy/config/xfetch-social.yaml \
   --weibo-cookie-file /path/to/weibo_cookie.txt \
-  --xiaohongshu-cookie-file /path/to/xiaohongshu_cookie.txt
+  --xiaohongshu-cookie-file /path/to/xiaohongshu_cookie.txt \
+  --maimai-cookie-file /path/to/maimai_cookie.txt
 ```
 
 参数和用例说明见 [`e2e/README.md`](../../e2e/README.md)。

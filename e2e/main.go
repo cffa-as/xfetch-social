@@ -64,6 +64,7 @@ func main() {
 	configPath := flag.String("config", "", "service YAML config; used to read Bearer token")
 	weiboCookieFile := flag.String("weibo-cookie-file", "", "optional Weibo Cookie header file")
 	xiaohongshuCookieFile := flag.String("xiaohongshu-cookie-file", "", "optional Xiaohongshu Cookie header file")
+	maimaiCookieFile := flag.String("maimai-cookie-file", "", "optional Maimai Cookie header file")
 	timeoutMs := flag.Int("timeout-ms", 90000, "per-request timeout_ms passed to /v1/scrape")
 	outputDir := flag.String("output-dir", "", "optional directory to save returned HTML/Markdown")
 	flag.Parse()
@@ -87,6 +88,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	maimaiCookie, err := readOptionalCookie(*maimaiCookieFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 
 	if *outputDir != "" {
 		if err := os.MkdirAll(*outputDir, 0o755); err != nil {
@@ -95,11 +101,13 @@ func main() {
 		}
 	}
 
-	cases, skipped := buildCases(weiboCookie, xhsCookie, *timeoutMs)
+	cases, skipped := buildCases(weiboCookie, xhsCookie, maimaiCookie, *timeoutMs)
 	for _, name := range skipped {
 		reason := "--weibo-cookie-file"
 		if strings.HasPrefix(name, "xiaohongshu-") {
 			reason = "--xiaohongshu-cookie-file"
+		} else if strings.HasPrefix(name, "maimai-") {
+			reason = "--maimai-cookie-file"
 		}
 		fmt.Printf("[SKIP] %s: %s not provided\n", name, reason)
 	}
@@ -220,7 +228,7 @@ func saveOutput(dir, name string, resp *scrapeResponse) error {
 	return nil
 }
 
-func buildCases(weiboCookie, xhsCookie string, timeoutMs int) ([]testCase, []string) {
+func buildCases(weiboCookie, xhsCookie, maimaiCookie string, timeoutMs int) ([]testCase, []string) {
 	kw := url.QueryEscape(keyword)
 	cases := []testCase{
 		{
@@ -294,6 +302,22 @@ func buildCases(weiboCookie, xhsCookie string, timeoutMs int) ([]testCase, []str
 		})
 	} else {
 		skipped = append(skipped, "xiaohongshu-search")
+	}
+
+	if maimaiCookie != "" {
+		cases = append(cases, testCase{
+			name: "maimai-feed-http",
+			payload: scrapeRequest{
+				URL:       "https://maimai.cn/web/search_center?highlight=true&query=" + kw + "&type=feed",
+				Format:    "html",
+				FetchMode: "http",
+				Cookie:    maimaiCookie,
+				TimeoutMs: timeoutMs,
+			},
+			check: checkMaimaiFeedHTTP,
+		})
+	} else {
+		skipped = append(skipped, "maimai-feed-http")
 	}
 
 	cases = append(cases,
@@ -474,6 +498,23 @@ func checkXiaohongshuSearch(resp *scrapeResponse) (string, error) {
 		return "", fmt.Errorf("expected >=3 xiaohongshu users, got %d", len(users))
 	}
 	return fmt.Sprintf("users=%d", len(users)), nil
+}
+
+func checkMaimaiFeedHTTP(resp *scrapeResponse) (string, error) {
+	if err := checkStatus(resp, 200); err != nil {
+		return "", err
+	}
+	if err := checkMode(resp, "http"); err != nil {
+		return "", err
+	}
+	if len(resp.HTML) < 10000 {
+		return "", fmt.Errorf("html too short: %d", len(resp.HTML))
+	}
+	if !strings.Contains(resp.HTML, "share_data") || !strings.Contains(resp.HTML, "company") {
+		return "", errors.New("maimai share_data/company not found in html")
+	}
+	companies := strings.Count(resp.HTML, "company")
+	return fmt.Sprintf("html=%d company_refs=%d", len(resp.HTML), companies), nil
 }
 
 func checkExampleHTML(resp *scrapeResponse) (string, error) {
