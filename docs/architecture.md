@@ -37,20 +37,20 @@ Go 版目标：
 
 ### 3.1 仓库边界
 
-应用代码和部署配置分开维护：
+部署配置和应用代码放在同一个仓库，但使用独立目录，不混入代码目录：
 
-| 仓库 | 内容 | 不包含 |
-|---|---|---|
-| `xfetch-social` | Go 应用源码、测试、构建脚本、接口文档 | systemd、Xvfb 配置、机器路径、环境 `.env`、服务器脚本 |
-| `xfetch-social-deploy`（或现有 infra/deploy 仓） | systemd unit、Xvfb 配置、部署脚本、环境变量模板、机器路径 | 业务代码、浏览器操作逻辑 |
+| 目录 | 内容 |
+|---|---|
+| `cmd/`、`internal/` | Go 应用源码和测试 |
+| `deploy/` | systemd、Xvfb 启动方式、环境变量模板、部署和健康检查脚本 |
+| `docs/` | 架构和接口文档 |
 
-原因：
+原则：
 
-- 应用发布和机器部署是两种节奏，混在一起会让代码历史被环境配置污染；
-- 部署仓包含内部路径、端口、机器约定，不适合和公开代码仓混在一起；
-- 应用仓可以独立测试、构建、发版本；部署仓只负责“把某个版本跑起来”。
-
-如果团队暂时不想拆仓库，至少在应用仓中不保存部署文件；部署配置通过独立目录或现有运维仓管理。
+- `deploy/` 不进入 `internal/` 或 `cmd/`；
+- 代码仓不保存真实 `.env`、token、cookie；
+- 部署目录内的文件只负责“怎么跑起来”，不包含浏览器操作逻辑；
+- 同一版本 tag 同时固定代码和部署文件，避免版本错配。
 
 ### 3.2 应用仓结构
 
@@ -65,17 +65,18 @@ xfetch-social/
     browser/                 # Chromium 启动、incognito context、页面生命周期
     session/                 # session 池、LRU 淘汰、空闲回收、并发限制
     action/                  # Action 类型、校验、执行
-    detect/                  # 风控页识别（纯函数优先）
+    blocked/                 # 风控页识别（纯函数优先）
     htmlmd/                  # HTML -> Markdown
     transport/
       httpapi/               # 路由、鉴权、JSON DTO、错误映射
+  deploy/                    # 部署文件，与代码目录分离
+  docs/
+    architecture.md
   go.mod
   go.sum
   Makefile                   # build/test/lint
   README.md                  # 开发、测试、接口说明
   testdata/
-  docs/
-    architecture.md
 ```
 
 约束：
@@ -84,32 +85,28 @@ xfetch-social/
 - `transport/httpapi` 不直接操作浏览器，只调用 `fetch` 用例；
 - `fetch` 负责流程编排，不关心 HTTP 细节；
 - `browser` 封装 Chromium/CDP，后续替换 rod/chromedp 时不影响 HTTP 层；
-- `detect` 和 `htmlmd` 保持纯函数，方便单测；
+- `blocked` 和 `htmlmd` 保持纯函数，方便单测；
 - 只有确有多个实现时才抽接口，避免为了“架构感”堆 interface。
 
-### 3.3 部署仓结构
+### 3.3 部署目录结构
 
 ```text
-xfetch-social-deploy/
+deploy/
   systemd/
     xfetch-social.service
-  xvfb/
-    xvfb.conf
   env/
     xfetch-social.env.example
   scripts/
-    deploy.sh
     healthcheck.sh
-  README.md
 ```
 
-部署仓通过版本号或二进制/镜像 tag 引用应用仓产物，例如：
+部署目录负责：
 
-```text
-xfetch-social v0.1.0
-  -> 部署仓固定版本
-  -> systemd 启动 /opt/xfetch-social/xfetch-social
-```
+- systemd unit；
+- `xvfb-run` 启动参数；
+- `/opt/xfetch-social`、Chromium 路径、内存限制等机器配置；
+- 环境变量模板和真实 `.env` 的注入方式；
+- 发布、回滚、健康检查脚本。
 
 ## 4. 运行模型
 
@@ -119,7 +116,8 @@ xfetch-social v0.1.0
 - Linux 上通过 systemd 的 `xvfb-run` 启动 `xfetch-social`，Chromium 使用完整 Chromium 有头模式。
 - 每个一次性请求使用独立 incognito context/page，请求结束关闭，避免 Cookie 互相污染。
 - 每个 `keep_session=true` 请求保留独立 incognito context/page，后续通过 `session_id` 复用。
-- 进程退出时先停止接收新请求，再关闭所有 session 和 Chromium。
+- 异常路径也必须关闭 context/page，不能泄漏浏览器资源。
+- 进程退出：先停止接收新请求，等待在途请求短暂 drain，再关闭所有 session 和 Chromium。
 
 建议启动参数：
 
@@ -132,13 +130,29 @@ xfetch-social v0.1.0
 
 浏览器可执行文件通过 `XFECTH_CHROMIUM_PATH` 指定，默认使用部署时安装的完整 Chromium。
 
-### 4.2 并发与会话
+### 4.2 浏览器 watchdog 与健康检查
 
-- `XFECTH_MAX_CONCURRENCY`：全局 semaphore，限制同时执行的页面抓取数。
+- 进程启动时 Chromium 启动失败：直接退出，由 systemd 重启。
+- 运行期 watchdog 定期检查浏览器连接/页面创建能力；异常时尝试重建浏览器，并把 `browser_ok` 置为 false。
+- `/healthz` 区分 liveness 和 readiness：
+  - 服务进程能响应 HTTP：liveness；
+  - Chromium 可创建页面且会话管理器正常：readiness。
+
+### 4.3 并发与会话
+
+- `XFECTH_MAX_CONCURRENCY`：全局 semaphore，限制同时执行的页面抓取数；续用 `session_id` 的请求也占用名额。
 - `XFECTH_MAX_SESSIONS`：最多保留的会话数。
 - `XFECTH_SESSION_IDLE_SECONDS`：会话空闲回收时间，后台定时清理。
-- 会话数达到上限时沿用当前策略：淘汰最久未使用的会话；如果要求显式失败，可在 review 时改为 `too_many_sessions`。
-- 每个 session 有独立互斥锁，同一 session 上的续操作串行执行。
+- session 状态机：
+
+```text
+created -> active -> idle -> closing -> closed
+```
+
+- 只有 `idle` 状态的 session 可以被空闲回收或 LRU 淘汰；`active` session 不能被淘汰。
+- 达到 `MAX_SESSIONS` 且没有可淘汰的 idle session 时，返回 `503 too_many_sessions`，`retryable=true`，避免关闭正在执行的 session。
+- 同一 session 上的续操作串行执行；`close_session` 需要等待该 session 当前操作结束。
+- 锁顺序固定：先 session 锁，再浏览器 context 操作；避免持有 session 锁时等待全局资源。
 
 ## 5. HTTP API 契约
 
@@ -149,8 +163,9 @@ xfetch-social v0.1.0
 ```json
 {
   "ok": true,
+  "browser_ok": true,
   "sessions": 0,
-  "max_sessions": 3
+  "max_sessions": 2
 }
 ```
 
@@ -187,13 +202,13 @@ Content-Type: application/json
 约束：
 
 - `url` 与 `session_id` 互斥；
-- `close_session` 必须带 `session_id`；
-- `close_session` 不能和 `actions` 同时使用；
+- `close_session` 必须带 `session_id`，不能和 `actions`、`keep_session` 同时使用；
 - `url` 只允许 `http` / `https`；
 - `headers` 只允许 `If-None-Match`、`If-Modified-Since`；
-- `actions` 只允许白名单动作：`click`、`scroll`、`fill_page`、`enter`、`wait`。
+- `actions` 只允许白名单动作：`click`、`scroll`、`fill_page`、`enter`、`wait`；
+- `timeout_ms` 是**整个请求的总超时预算**，从请求开始计时，导航、Action、读取 HTML 都共享剩余时间。
 
-响应继续保持当前结构：
+响应：
 
 ```json
 {
@@ -208,18 +223,55 @@ Content-Type: application/json
 }
 ```
 
-错误继续使用：
+字段语义：
+
+- `format=html`：`html` 有值，`markdown=null`；
+- `format=markdown`：`markdown` 有值，`html=null`；
+- `not_modified=true`：`html=null`，`markdown=null`；
+- `close_session=true` 的响应固定为：
+
+```json
+{
+  "success": true,
+  "closed": true,
+  "session_id": "sess_xxx"
+}
+```
+
+错误响应：
 
 ```json
 {
   "success": false,
   "error": {
-    "code": "bad_params | blocked | retryable | session_not_found | internal_error",
+    "code": "bad_params",
     "message": "...",
-    "retryable": false
+    "retryable": false,
+    "target_status": 403,
+    "retry_after_s": 0
   }
 }
 ```
+
+错误码：
+
+| code | HTTP | 说明 |
+|---|---:|---|
+| `unauthorized` | 401 | Bearer token 缺失或错误 |
+| `bad_params` | 400 | 请求参数校验失败 |
+| `blocked` | 403 | 目标页面被风控、验证码或登录墙拦截 |
+| `not_found` | 404 | 目标页面 404/410 |
+| `rate_limited` | 429 | 目标站点限流 |
+| `session_not_found` | 404 | session 已过期或不存在 |
+| `too_many_sessions` | 503 | 会话数已满且没有可淘汰的空闲会话 |
+| `retryable` | 502/504 | 网络超时、目标 5xx、导航失败 |
+| `internal_error` | 500 | 服务内部错误 |
+
+说明：
+
+- `target_status` 只在目标页错误时出现；
+- `retry_after_s` 只在目标站点返回 `Retry-After` 时出现；
+- 风控页识别必须忽略 `<script>`/`<style>` 内容，避免正常页面的隐藏登录弹窗或前端 bundle 误判。
 
 ## 6. 请求执行流程
 
@@ -231,16 +283,16 @@ sequenceDiagram
     participant B as Browser Manager
     participant P as Page/Action Runner
     C->>S: POST /v2/scrape
-    S->>S: Bearer 鉴权 + JSON 校验
+    S->>S: Bearer 鉴权 + JSON 校验 + 总超时 context
     alt 带 session_id
-        S->>T: 取 session
+        S->>T: 取 session（占用并发名额）
     else 新请求
         S->>T: 获取并发名额
         S->>B: 创建 incognito context/page
     end
     S->>P: 设置 UA/时区/视口/Cookie
-    P->>P: 导航 + 等待 load
-    P->>P: 执行 actions
+    P->>P: 导航 + 等待 load（受剩余超时约束）
+    P->>P: 执行 actions（受剩余超时约束）
     P->>P: 获取 HTML + 风控检测 + Markdown 转换
     alt keep_session
         S->>T: 保存 session
@@ -256,31 +308,39 @@ sequenceDiagram
 - 语言：`zh-CN`
 - 时区：`Asia/Shanghai`
 - 默认 UA 保持 Chrome 桌面 UA；后续如需微信文章移动端 UA，通过请求级配置扩展，不在第一版硬编码。
-- Cookie 注入逻辑：解析 `name=value; ...`，按目标 URL host 推导父域（处理 `com.cn` 等二级后缀），写入浏览器 Cookie。
+- 页面参数通过 per-context / per-page 的 CDP emulate 设置，不影响其他 session。
 
-### 6.2 Action 映射
+### 6.2 Cookie 注入
+
+- 使用 `golang.org/x/net/publicsuffix` 推导可注册域，不硬编码二级后缀表。
+- 目标 host 为 IP 或 `localhost` 时，不设置 `domain`，按 URL 注入。
+- 目标为域名时按目标 scheme 设置 `secure`，`path=/`。
+- 明确使用 domain cookie 或 host-only cookie 的策略，默认按父域注入以适配 `xiaohongshu.com` 的跨子域登录态。
+- Cookie 只在目标请求的浏览器 context 内存在，不落盘、不打印日志。
+
+### 6.3 Action 映射与语义
 
 | Action | Go/rod 实现 |
 |---|---|
-| `click` | 按 selector 定位元素并点击，带超时 |
-| `scroll` | 按 selector 或 delta 滚动页面 |
+| `click` | 按 selector 定位元素并点击；点击后尝试等待 `domcontentloaded`，最多 `min(剩余时间, 10s)`，忽略等待错误；随后固定等待 200ms |
+| `scroll` | 有 selector 时滚动到元素可见；否则 `mouse.wheel(0, delta)`，`delta` 默认 `800` |
 | `fill_page` | 定位输入框并填写 value |
-| `enter` | 对当前输入框发送 Enter |
-| `wait selector` | 等待 selector 可见/存在，带超时 |
-| `wait response` | 监听 CDP 网络事件，匹配 URL/资源关键字并等待响应 |
+| `enter` | 发送 `key`，默认 `Enter`；随后尝试等待 `domcontentloaded`，最多 `min(剩余时间, 10s)`；再等 200ms |
+| `wait selector` | 等待 selector 可见，带剩余超时 |
+| `wait response` | 监听 CDP 网络事件，等待响应 URL **包含** `action.value` 子串，带剩余超时；不是正则匹配，不按 method/status 过滤 |
 
-`wait response` 是 Go 版与 Playwright 行为差异最大的部分，需要通过 CDP event listener 实现并做回归测试。
+每个 Action 执行完成后固定等待 200ms，保持与当前 Python 版一致。
 
-### 6.3 风控页识别
+### 6.4 风控页识别
 
 保留当前 Python 版的判断维度：
 
-- HTTP 状态码非 2xx/3xx；
-- 最终 URL 命中登录/错误路径；
-- HTML 文本命中验证码、安全验证、访问频繁、浏览器环境异常等标记；
+- HTTP 状态码 401/403；
+- 最终 URL 命中 `/website-login/error`、`error_code=300012`、`error_code=300015` 或登录/验证码 host；
+- HTML 去除 `<script>`/`<style>` 后，命中验证码、安全验证、访问频繁、浏览器环境异常、请切换可靠网络等标记；
 - 返回 `403 blocked`，`retryable=false`。
 
-所有风控规则可集中放在 `internal/blocked`，站点特定规则通过配置或常量表维护。
+所有风控规则集中放在 `internal/blocked`，站点特定规则通过常量表维护。
 
 ## 7. 配置
 
@@ -294,6 +354,7 @@ sequenceDiagram
 | `XFECTH_USER_AGENT` | 当前桌面 UA | 默认 User-Agent |
 | `XFECTH_TIMEZONE` | `Asia/Shanghai` | 浏览器时区 |
 | `XFECTH_BIND_ADDR` | `:80` | HTTP 监听地址 |
+| `XFECTH_ALLOW_PRIVATE_NET` | `0` | 是否允许访问私有/环回/metadata 地址 |
 
 环境变量名继续保留 `XFECTH_` 前缀，兼容现有 systemd `.env`。
 
@@ -301,30 +362,34 @@ sequenceDiagram
 
 - `/v2/scrape` 必须校验 Bearer token，使用常量时间比较。
 - 不记录 token、Cookie、页面敏感内容；日志只记录 request id、状态、耗时、错误码。
-- 限制请求体大小，避免异常大 JSON。
+- 限制请求体大小（建议 1MB），避免异常大 JSON。
 - Action 只支持白名单，不执行任意 JS。
-- 不提供 SSRF 白名单扩展：`xfetch-social` 是内部抓取服务，但仍建议只在内网暴露。
+- SSRF 默认拒绝 loopback、private、link-local、云 metadata 地址；重定向后重新校验目标 host；仅 `XFECTH_ALLOW_PRIVATE_NET=1` 时放行。
 - 不保存用户 Cookie 到磁盘；session 只存在进程内存。
+- 并发已满时立即返回 `503 retryable`，不无限排队。
 
-## 9. 部署边界
+## 9. 日志与可观测性
 
-部署配置不放在 `xfetch-social` 应用仓中，统一放在部署仓 `xfetch-social-deploy` 或现有 infra/deploy 仓。
+- 使用结构化 JSON 日志输出到 stdout，由 systemd journal 收集。
+- 每条日志包含：`request_id`、HTTP 状态、耗时、错误码、是否 session 复用、并发数、sessions 数。
+- 禁止输出 Cookie、token、页面 HTML 正文和完整 URL query 中的敏感参数。
+- Chromium 启动/崩溃/重建记录生命周期日志。
+- session 创建、淘汰、空闲回收记录计数日志，便于排查泄漏。
 
-应用仓只产出：
+## 10. 部署边界
 
-- `xfetch-social` Go 二进制；
-- 版本 tag；
-- 可选的容器镜像（如果团队采用容器部署）。
+部署文件放在同一仓库的 `deploy/` 目录，与 `cmd/`、`internal/` 分离。
 
-部署仓负责：
+应用发布与部署契约：
 
-- systemd unit；
-- `xvfb-run` 启动参数；
-- `/opt/xfetch-social`、Chromium 路径、内存限制等机器配置；
-- 环境变量模板和真实 `.env` 的注入方式；
-- 发布、回滚、健康检查脚本。
+```text
+tag vX.Y.Z
+  -> 构建 xfetch-social 二进制（带 checksum）
+  -> deploy/ 中对应的 systemd/env 配置随同一 tag 固定
+  -> 服务器安装到 /opt/xfetch-social/xfetch-social
+```
 
-运行形态保持不变：
+运行形态：
 
 ```text
 systemd
@@ -334,23 +399,27 @@ systemd
   -> 监听 :80
 ```
 
-## 10. 测试计划
+真实 `.env` 由部署时生成，不提交到仓库；仓库只保留 `deploy/env/xfetch-social.env.example`。
+
+## 11. 测试计划
 
 ### 单元测试
 
-- Cookie header 解析和父域推导；
+- Cookie header 解析、publicsuffix 域名推导、IP/localhost 处理；
 - 请求参数校验；
-- 风控标记识别；
+- 风控标记识别，包含正常页面隐藏登录弹窗不误报；
 - LRU session 淘汰和空闲回收；
-- Header 白名单。
+- Header 白名单、SSRF 地址校验。
 
 ### 集成测试
 
-- `/healthz` 返回正常；
+- `/healthz` 返回正常，`browser_ok` 正确；
 - `/v2/scrape` 抓取公开页面 HTML / Markdown；
 - `click`、`fill_page`、`enter`、`wait selector`、`wait response`；
 - `keep_session` 续操作和 `close_session`；
 - 并发请求不超 `MAX_CONCURRENCY`；
+- session 满时返回 `too_many_sessions`，不淘汰 active session；
+- 超时预算覆盖导航 + actions + HTML 读取；
 - 风控页返回 `403 blocked`。
 
 ### 回归样本
@@ -359,22 +428,21 @@ systemd
 - 小红书主页；
 - B 站用户页/接口；
 - 微信文章页（完整 `chksm` URL + 合适 UA）；
-- 微信 `getverifyinfo` 仍应返回“需要微信客户端”，不能误判为成功。
+- 微信 `getverifyinfo` 仍应返回“需要微信客户端”，不能误判为成功；
+- Python 版与 Go 版同请求对比 `final_url`、`html`、`status`、错误码。
 
-## 11. 迁移与回滚
+## 12. 迁移与回滚
 
 1. Go 版先监听测试端口，例如 `:8081`；
 2. 用相同请求对比 Python 版和 Go 版的 `final_url`、`html`、`status`、`session_id`；
-3. 通过 smoke test 后，把 systemd 指向 Go 二进制；
+3. 通过 smoke test 和合同回归后，更新 `deploy/systemd/xfetch-social.service` 指向 Go 二进制；
 4. Python 版保留一个版本周期，作为回滚；
 5. 回滚方式：systemd 执行旧 Python 单元并恢复旧端口；
 6. 对外 API 不变，调用方无需改地址或 token。
 
-## 12. 待 review 的问题
+## 13. 待 review 的问题
 
 1. 选 `go-rod/rod` 是否认可？还是更偏向 `chromedp`？
-2. 应用仓和部署仓拆成两个仓库是否认可？部署仓用新建 `xfetch-social-deploy` 还是挂到现有 infra 仓？
-3. Session 达到 `MAX_SESSIONS` 时，是继续淘汰最久未用，还是直接返回 `too_many_sessions`？
-4. 是否需要第一版就支持请求级 `user_agent`（用于微信公众号移动端页面）？
-5. `wait_for response` 的匹配规则需要和现有调用方确认：按 URL 子串、method 还是状态码？
-6. 是否保留 Python 版一个发布周期作为回滚？我建议保留。
+2. Session 达到 `MAX_SESSIONS` 且无 idle 可淘汰时返回 `too_many_sessions`，是否接受？
+3. 是否需要第一版就支持请求级 `user_agent`（用于微信公众号移动端页面）？
+4. 是否保留 Python 版一个发布周期作为回滚？我建议保留。

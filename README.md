@@ -59,14 +59,16 @@ Content-Type: application/json
 
 ## 部署
 
-部署配置不放在本代码仓库，统一维护在独立的部署仓 `xfetch-social-deploy`（或现有 infra/deploy 仓），包含：
+部署文件在仓库的 `deploy/` 目录，与 `cmd/`、`internal/` 代码目录分离：
 
-- systemd unit
-- Xvfb 启动配置
-- 环境变量模板与 `.env` 注入方式
-- 健康检查、发布和回滚脚本
+```text
+deploy/
+  systemd/xfetch-social.service
+  env/xfetch-social.env.example
+  scripts/healthcheck.sh
+```
 
-本仓库只负责应用代码、测试和构建产物。环境变量说明见上方表格。
+真实 `.env` 不提交到仓库；部署时从 `deploy/env/xfetch-social.env.example` 复制并填写。环境变量说明见上方表格。
 
 ## 已知边界
 
