@@ -57,33 +57,16 @@ Content-Type: application/json
 
 > 环境变量名目前保留 `XFECTH_` 前缀以兼容现有部署。
 
-## 部署（Ubuntu）
+## 部署
 
-```bash
-sudo mkdir -p /opt/xfetch-social
-sudo chown -R "$USER" /opt/xfetch-social
+部署配置不放在本代码仓库，统一维护在独立的部署仓 `xfetch-social-deploy`（或现有 infra/deploy 仓），包含：
 
-# 放置代码后
-cd /opt/xfetch-social
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-PLAYWRIGHT_BROWSERS_PATH=/opt/xfetch-social/.browsers \
-  .venv/bin/playwright install chromium
+- systemd unit
+- Xvfb 启动配置
+- 环境变量模板与 `.env` 注入方式
+- 健康检查、发布和回滚脚本
 
-cp .env.example .env
-# 编辑 .env，设置真实 token
-
-sudo cp deploy/xfetch-social.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now xfetch-social
-curl http://127.0.0.1/healthz
-```
-
-需要安装 Xvfb：
-
-```bash
-sudo apt-get update && sudo apt-get install -y xvfb
-```
+本仓库只负责应用代码、测试和构建产物。环境变量说明见上方表格。
 
 ## 已知边界
 
