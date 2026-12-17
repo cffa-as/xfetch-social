@@ -29,10 +29,10 @@ RUN chmod +x /app/xfetch-social /app/entrypoint.sh \
 
 USER app
 ENV XFECTH_CHROMIUM_PATH=/usr/bin/chromium
-ENV XFECTH_BIND_ADDR=:80
-EXPOSE 80
+ENV XFECTH_BIND_ADDR=:8080
+EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD curl -fsS http://127.0.0.1/healthz || exit 1
+    CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/app/entrypoint.sh"]

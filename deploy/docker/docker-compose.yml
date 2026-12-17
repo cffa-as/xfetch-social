@@ -8,6 +8,6 @@ services:
     env_file:
       - ../env/xfetch-social.env
     ports:
-      - "80:80"
+      - "80:8080"
     shm_size: "512m"
     mem_limit: 1200m

@@ -1,0 +1,9 @@
+.git
+.env
+deploy/env/*.env
+__pycache__/
+*.pyc
+.venv/
+.browsers/
+docs/
+testdata/

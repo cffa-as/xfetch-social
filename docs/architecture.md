@@ -43,7 +43,7 @@ Go 版目标：
 | 目录 | 内容 |
 |---|---|
 | `cmd/`、`internal/` | Go 应用源码和测试 |
-| `deploy/` | systemd、Xvfb 启动方式、环境变量模板、部署和健康检查脚本 |
+| `deploy/` | Docker、Xvfb 启动方式、环境变量模板、systemd 备选、部署和健康检查脚本 |
 | `docs/` | 架构和接口文档 |
 
 原则：
@@ -118,7 +118,7 @@ deploy/
 ### 4.1 进程与浏览器生命周期
 
 - 进程启动：读取配置，校验 `XFECTH_TOKEN`，启动一个 Chromium 实例。
-- Linux 上通过 systemd 的 `xvfb-run` 启动 `xfetch-social`，Chromium 使用完整 Chromium 有头模式。
+- Docker 中通过 `entrypoint.sh` 的 `xvfb-run` 启动 `xfetch-social`，Chromium 使用完整 Chromium 有头模式；非 Docker 可用 systemd 作为备选。
 - 每个一次性请求使用独立 incognito context/page，请求结束关闭，避免 Cookie 互相污染。
 - 每个 `keep_session=true` 请求保留独立 incognito context/page，后续通过 `session_id` 复用。
 - 异常路径也必须关闭 context/page，不能泄漏浏览器资源。
@@ -137,9 +137,9 @@ deploy/
 
 ### 4.2 浏览器异常与健康检查
 
-- 进程启动时 Chromium 启动失败：直接退出，由 systemd `Restart=on-failure` 重启。
-- 运行期 Chromium 崩溃：当前在途请求失败；如果浏览器实例无法恢复，进程退出，由 systemd 拉起，不在进程内做复杂 watchdog。
-- `/healthz` 保持简单，只返回服务存活和 session 计数：
+- 进程启动时 Chromium 启动失败：直接退出，由 Docker `restart: unless-stopped` 或 systemd `Restart=on-failure` 重启。
+- 运行期 Chromium 崩溃：当前在途请求失败；如果浏览器实例无法恢复，进程退出，由 Docker/systemd 拉起，不在进程内做复杂 watchdog。
+- `/healthz` 保持简单，只返回服务存活和 session 计数（Docker HEALTHCHECK 调用容器内 `:8080`）：
 
 ```json
 {
@@ -376,7 +376,7 @@ sequenceDiagram
 | `XFECTH_CHROMIUM_PATH` | 自动查找 | 完整 Chromium 可执行文件路径 |
 | `XFECTH_USER_AGENT` | 当前桌面 UA | 默认 User-Agent |
 | `XFECTH_TIMEZONE` | `Asia/Shanghai` | 浏览器时区 |
-| `XFECTH_BIND_ADDR` | `:80` | HTTP 监听地址 |
+| `XFECTH_BIND_ADDR` | `:80` | HTTP 监听地址；Docker 镜像默认 `:8080` |
 
 环境变量名继续保留 `XFECTH_` 前缀，兼容现有 systemd `.env`。
 
@@ -415,11 +415,12 @@ tini -> xvfb-run -> /app/xfetch-social
 
 compose 配置包含：
 
+- `ports: "80:8080"`（容器内非 root 用户监听 8080）
 - `shm_size: 512m`
 - `mem_limit: 1200m`
 - `env_file: deploy/env/xfetch-social.env`
 - `restart: unless-stopped`
-- 容器内 `/healthz` 健康检查
+- Docker HEALTHCHECK 调用容器内 `127.0.0.1:8080/healthz`
 
 应用仓构建 `xfetch-social` 二进制，镜像 tag 对应应用版本；真实 `.env` 不提交到仓库。
 
