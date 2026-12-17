@@ -2,7 +2,6 @@
 
 ![API](https://img.shields.io/badge/API-HTTP%20JSON-0A66C2)
 ![Auth](https://img.shields.io/badge/Auth-Bearer-111?logo=jsonwebtokens&logoColor=white)
-![Prometheus](https://img.shields.io/badge/Metrics-Prometheus-E6522C?logo=prometheus&logoColor=white)
 
 `xfetch-social` 对外提供 HTTP JSON API，用于打开目标页面、执行页面动作并返回 HTML 或 Markdown。
 
@@ -10,7 +9,7 @@
 
 ## 认证
 
-除 `GET /healthz` 外，所有接口都需要 Bearer token：
+所有接口都需要 Bearer token：
 
 ```http
 Authorization: Bearer <config.token>
@@ -22,10 +21,7 @@ token 来自服务配置文件 `deploy/config/xfetch-social.yaml` 中的 `token`
 
 | 方法 | 路径 | 鉴权 | 用途 |
 |---|---|---|---|
-| `GET` | `/healthz` | 否 | 存活检查 |
 | `POST` | `/v2/scrape` | 是 | 抓取页面、执行动作、操作 session |
-| `GET` | `/metrics` | 是 | Prometheus 指标 |
-| `GET` | `/status` | 是 | 当前处理中的任务和并发状态 |
 
 ---
 
@@ -253,90 +249,3 @@ curl -X POST http://127.0.0.1/v2/scrape \
 - **页面范围**：只读取主 frame，不合并 iframe；新 Tab/弹窗不自动切换；`beforeunload` / alert 自动接受。
 
 ---
-
-## `GET /healthz`
-
-无鉴权，用于存活检查：
-
-```json
-{
-  "ok": true,
-  "sessions": 0,
-  "max_sessions": 2
-}
-```
-
----
-
-## `GET /status`
-
-需要 Bearer token，返回当前正在处理的任务和并发/session 状态。
-
-```json
-{
-  "ok": true,
-  "inflight_count": 1,
-  "inflight": [
-    {
-      "request_id": "req_xxx",
-      "kind": "scrape_new",
-      "target_host": "www.xiaohongshu.com",
-      "started_at": "2026-12-17T03:30:00Z",
-      "elapsed_ms": 1234
-    }
-  ],
-  "sessions": 0,
-  "max_sessions": 2,
-  "concurrency_in_use": 1,
-  "max_concurrency": 2,
-  "now": "2026-12-17T03:30:01Z"
-}
-```
-
-| 字段 | 说明 |
-|---|---|
-| `inflight_count` | 当前处理中的 `/v2/scrape` 请求数 |
-| `inflight[].request_id` | 请求 ID，对应响应头 `X-Request-ID` |
-| `inflight[].kind` | `scrape_new` / `session_continue` / `session_close` |
-| `inflight[].target_host` | 目标 host，不返回完整 URL |
-| `inflight[].session_id` | 续用/关闭 session 时出现 |
-| `inflight[].started_at` / `elapsed_ms` | 开始时间和已耗时 |
-| `sessions` / `max_sessions` | 当前 session 数和上限 |
-| `concurrency_in_use` / `max_concurrency` | 当前并发占用和上限 |
-
-任务结束后会自动从 `inflight` 列表移除。
-
----
-
-## `GET /metrics`
-
-需要 Bearer token，返回 Prometheus 文本格式指标：
-
-```bash
-curl -H "Authorization: Bearer <config.token>" http://127.0.0.1/metrics
-```
-
-| 指标 | 类型 | 说明 |
-|---|---|---|
-| `xfetch_inflight_requests` | gauge | 当前处理中的 `/v2/scrape` 请求数 |
-| `xfetch_sessions` / `xfetch_max_sessions` | gauge | 当前 session 数和上限 |
-| `xfetch_concurrency_in_use` / `xfetch_max_concurrency` | gauge | 当前并发占用和上限 |
-| `xfetch_scrape_success_total` | counter | 抓取成功数 |
-| `xfetch_scrape_errors_total{code=...}` | counter | 按错误码统计的抓取失败数 |
-| `xfetch_http_requests_total{method,path,status}` | counter | HTTP 请求数 |
-| `xfetch_http_request_duration_seconds` | histogram | HTTP 请求耗时 |
-
-Prometheus 抓取配置示例：
-
-```yaml
-scrape_configs:
-  - job_name: xfetch-social
-    metrics_path: /metrics
-    authorization:
-      type: Bearer
-      credentials: "<config.token>"
-    static_configs:
-      - targets: ["xfetch-social:8080"]
-```
-
-> 日志和指标不记录 token、Cookie、代理密码和 HTML 正文。当前任务明细请使用 `GET /status`，不要放进 Prometheus label。

@@ -223,12 +223,14 @@ deploy/
 
 ### 6.1 接口总览
 
-| 方法 | 路径 | 鉴权 | 用途 |
-|---|---|---|---|
-| `GET` | `/healthz` | 否 | 存活检查 |
-| `POST` | `/v2/scrape` | 是 | 抓取页面、执行动作、session 操作 |
-| `GET` | `/metrics` | 是 | Prometheus 指标 |
-| `GET` | `/status` | 是 | 当前任务和并发/session 状态 |
+| 方法 | 路径 | 鉴权 | 范围 | 用途 |
+|---|---|---|---|---|
+| `POST` | `/v2/scrape` | 是 | 使用者 API | 抓取页面、执行动作、session 操作 |
+| `GET` | `/healthz` | 否 | 内部/运维 | 存活检查 |
+| `GET` | `/metrics` | 是 | 内部/监控 | Prometheus 指标，供 Prometheus 抓取 |
+| `GET` | `/status` | 是 | 内部/运维 | 当前任务和并发/session 状态 |
+
+使用者 API 文档只包含 `POST /v2/scrape`；监控通过独立 Grafana 前端页面查看，`/metrics`、`/status`、`/healthz` 属于内部/运维接口，不在 Scalar 文档中展示。
 
 除 `/healthz` 外，请求头都带：
 

@@ -2,83 +2,75 @@ openapi: 3.1.0
 info:
   title: xfetch-social API
   version: 0.1.0
-  description: |
-    `xfetch-social` 社媒浏览器抓取服务的 HTTP API。
+  description: '`xfetch-social` 社媒浏览器抓取服务的 HTTP API。
 
-    - 除 `GET /healthz` 外，所有接口都需要 `Authorization: Bearer <token>`
+
+    - 接口需要 `Authorization: Bearer <token>`
+
     - `POST /v2/scrape` 支持 HTML/Markdown 输出、Cookie 注入、页面动作和 session 复用
-    - `GET /status` 查看当前处理中的任务，`GET /metrics` 提供 Prometheus 指标
 
-    详细说明和错误码见仓库中的 `docs/api.md`。
+
+    详细说明和错误码见仓库中的 `docs/api.md`。监控面板由独立 Grafana 页面提供，不在使用者 API 文档范围内。'
 servers:
-  - url: /
-    description: 当前部署地址
+- url: /
+  description: 当前部署地址
 security:
-  - bearerAuth: []
+- bearerAuth: []
 tags:
-  - name: 抓取
-    description: 页面抓取、动作执行和 session 操作
-  - name: 监控
-    description: 当前任务与 Prometheus 指标
-  - name: 健康检查
-    description: 存活检查
+- name: 抓取
+  description: 页面抓取、动作执行和 session 操作
 paths:
-  /healthz:
-    get:
-      tags: [健康检查]
-      summary: 存活检查
-      description: 不需要鉴权，用于 Docker HEALTHCHECK 和探活。
-      security: []
-      responses:
-        "200":
-          description: 服务存活
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/HealthResponse"
   /v2/scrape:
     post:
-      tags: [抓取]
+      tags:
+      - 抓取
       summary: 抓取页面或继续 session
-      description: |
-        使用独立 incognito context 打开目标页面，按需注入 Cookie、执行页面动作并返回 HTML 或 Markdown。
+      description: '使用独立 incognito context 打开目标页面，按需注入 Cookie、执行页面动作并返回 HTML 或 Markdown。
+
 
         约束：
+
         - `url` 与 `session_id` 互斥，两者至少提供一个
+
         - `close_session` 必须带 `session_id`，不能和 `actions`、`keep_session` 同时使用
+
         - `headers` 只允许 `If-None-Match`、`If-Modified-Since`
+
         - `timeout_ms` 是整个请求的总超时预算，导航、动作、HTML 读取共享剩余时间
+
         - 目标地址不能是 localhost、私网、回环、链路本地或 metadata 地址
+
+        '
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ScrapeRequest"
+              $ref: '#/components/schemas/ScrapeRequest'
             example:
-              url: "https://example.com"
+              url: https://example.com
               format: html
               timeout_ms: 60000
       responses:
-        "200":
+        '200':
           description: 抓取成功、304 未修改或关闭 session 的响应
           content:
             application/json:
               schema:
                 oneOf:
-                  - $ref: "#/components/schemas/ScrapeResponse"
-                  - $ref: "#/components/schemas/CloseResponse"
+                - $ref: '#/components/schemas/ScrapeResponse'
+                - $ref: '#/components/schemas/CloseResponse'
               examples:
                 html:
                   value:
                     success: true
                     status: 200
-                    final_url: "https://example.com/"
+                    final_url: https://example.com/
                     headers:
-                      etag: "\"abc\""
-                      last_modified: ""
+                      etag: '"abc"'
+                      last_modified: ''
                       content_type: text/html
-                    html: "<html>...</html>"
+                    html: <html>...</html>
                     markdown: null
                     not_modified: false
                     session_id: null
@@ -86,24 +78,24 @@ paths:
                   value:
                     success: true
                     status: 200
-                    final_url: "https://example.com/"
+                    final_url: https://example.com/
                     headers:
-                      etag: ""
-                      last_modified: ""
+                      etag: ''
+                      last_modified: ''
                       content_type: text/html
                     html: null
-                    markdown: "# Example"
+                    markdown: '# Example'
                     not_modified: false
                     session_id: null
                 not_modified:
                   value:
                     success: true
                     status: 304
-                    final_url: "https://example.com/"
+                    final_url: https://example.com/
                     headers:
-                      etag: "\"abc\""
-                      last_modified: ""
-                      content_type: ""
+                      etag: '"abc"'
+                      last_modified: ''
+                      content_type: ''
                     html: null
                     markdown: null
                     not_modified: true
@@ -113,100 +105,60 @@ paths:
                     success: true
                     closed: true
                     session_id: sess_xxx
-        "400":
+        '400':
           description: 请求参数校验失败
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "401":
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
           description: Bearer token 缺失或错误
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "403":
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
           description: 目标页被风控、验证码或登录墙拦截
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "404":
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
           description: 目标页不存在或 session 不存在/已过期
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "429":
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
           description: 目标站点限流
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "500":
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
           description: 服务内部错误
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "502":
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
           description: 目标页返回可重试错误或导航失败
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "503":
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
           description: session 已满且全部在执行中
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "504":
+                $ref: '#/components/schemas/ErrorResponse'
+        '504':
           description: 导航、动作、页面读取或并发等待超时
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-  /status:
-    get:
-      tags: [监控]
-      summary: 当前处理中的任务
-      description: 返回当前正在处理的 `/v2/scrape` 请求、session 和并发占用；任务结束后自动移除。
-      responses:
-        "200":
-          description: 当前状态
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/StatusResponse"
-        "401":
-          description: Bearer token 缺失或错误
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-  /metrics:
-    get:
-      tags: [监控]
-      summary: Prometheus 指标
-      description: 返回 Prometheus 文本格式指标，包括请求数、耗时、并发、session 和错误码计数。
-      responses:
-        "200":
-          description: Prometheus text exposition format
-          content:
-            text/plain:
-              schema:
-                type: string
-              example: |
-                xfetch_inflight_requests 0
-                xfetch_sessions 0
-                xfetch_max_sessions 2
-        "401":
-          description: Bearer token 缺失或错误
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     bearerAuth:
@@ -217,12 +169,18 @@ components:
   schemas:
     Action:
       type: object
-      required: [type]
+      required:
+      - type
       description: 页面动作。每个动作完成后固定等待 200ms。
       properties:
         type:
           type: string
-          enum: [click, scroll, fill_page, enter, wait]
+          enum:
+          - click
+          - scroll
+          - fill_page
+          - enter
+          - wait
           description: 动作类型
         selector:
           type: string
@@ -240,7 +198,9 @@ components:
           description: scroll 没有 selector 时的滚动距离
         wait_for:
           type: string
-          enum: [selector, response]
+          enum:
+          - selector
+          - response
           description: wait 动作的等待目标
     ScrapeRequest:
       type: object
@@ -252,7 +212,9 @@ components:
           description: 目标页面地址，仅支持 http/https；与 session_id 互斥
         format:
           type: string
-          enum: [html, markdown]
+          enum:
+          - html
+          - markdown
           default: markdown
           description: 返回格式
         cookie:
@@ -267,7 +229,7 @@ components:
           type: array
           description: 按顺序执行的页面动作
           items:
-            $ref: "#/components/schemas/Action"
+            $ref: '#/components/schemas/Action'
         keep_session:
           type: boolean
           default: false
@@ -308,16 +270,22 @@ components:
             content_type:
               type: string
         html:
-          type: [string, "null"]
+          type:
+          - string
+          - 'null'
           description: format=html 时的 HTML，否则为 null
         markdown:
-          type: [string, "null"]
+          type:
+          - string
+          - 'null'
           description: format=markdown 时的 Markdown，否则为 null
         not_modified:
           type: boolean
           description: 条件请求命中 304 时为 true
         session_id:
-          type: [string, "null"]
+          type:
+          - string
+          - 'null'
           description: 保留或复用 session 时返回
     CloseResponse:
       type: object
@@ -337,14 +305,14 @@ components:
           type: string
           description: 稳定错误码
           enum:
-            - unauthorized
-            - bad_params
-            - blocked
-            - not_found
-            - rate_limited
-            - session_not_found
-            - retryable
-            - internal_error
+          - unauthorized
+          - bad_params
+          - blocked
+          - not_found
+          - rate_limited
+          - session_not_found
+          - retryable
+          - internal_error
         message:
           type: string
         retryable:
@@ -362,59 +330,10 @@ components:
           type: boolean
           const: false
         error:
-          $ref: "#/components/schemas/ErrorDetail"
+          $ref: '#/components/schemas/ErrorDetail'
         status:
           type: integer
           description: 目标页面状态码的兼容字段
         session_id:
           type: string
           description: 会话相关错误时返回
-    HealthResponse:
-      type: object
-      properties:
-        ok:
-          type: boolean
-        sessions:
-          type: integer
-        max_sessions:
-          type: integer
-    InflightTask:
-      type: object
-      properties:
-        request_id:
-          type: string
-        kind:
-          type: string
-          enum: [scrape_new, session_continue, session_close]
-        target_host:
-          type: string
-          description: 目标 host，不返回完整 URL
-        session_id:
-          type: string
-        started_at:
-          type: string
-          format: date-time
-        elapsed_ms:
-          type: integer
-    StatusResponse:
-      type: object
-      properties:
-        ok:
-          type: boolean
-        inflight_count:
-          type: integer
-        inflight:
-          type: array
-          items:
-            $ref: "#/components/schemas/InflightTask"
-        sessions:
-          type: integer
-        max_sessions:
-          type: integer
-        concurrency_in_use:
-          type: integer
-        max_concurrency:
-          type: integer
-        now:
-          type: string
-          format: date-time

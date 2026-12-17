@@ -30,10 +30,9 @@ flowchart LR
     Caller[调用方] -->|POST /v2/scrape| XF[xfetch-social]
     XF --> Chromium[Chromium<br/>incognito context]
     Chromium --> Site[目标站点]
-    Prom[prometheus] -->|GET /metrics| XF
+    Prom[prometheus] -->|内部抓取指标| XF
     Grafana[grafana] --> Prom
     Ops[运维] -->|:3000| Grafana
-    Ops -->|GET /status| XF
     Docs[docs<br/>Scalar] --> Reader[浏览器]
 ```
 
@@ -45,7 +44,7 @@ flowchart LR
 - **会话复用**：通过 `keep_session` / `session_id` / `close_session` 在多个请求之间复用同一页面。
 - **风控页识别**：识别常见登录墙、验证码和访问频繁提示，返回 `403 blocked`。
 - **代理支持**：YAML 配置出站代理，支持用户名密码认证和绕过列表。
-- **可观测**：结构化 JSON 日志、Prometheus `/metrics`、当前任务列表 `/status`。
+- **可观测**：结构化 JSON 日志、Grafana 监控面板和内部 Prometheus 指标。
 - **站点无关**：站点 URL、Cookie、动作和解析都由调用方提供，服务内不写站点分支。
 
 ## 快速开始
@@ -98,12 +97,9 @@ curl -X POST http://127.0.0.1/v2/scrape \
 
 | 方法 | 路径 | 鉴权 | 用途 |
 |---|---|---|---|
-| `GET` | `/healthz` | 否 | 存活检查 |
 | `POST` | `/v2/scrape` | 是 | 抓取页面、执行动作、操作 session |
-| `GET` | `/metrics` | 是 | Prometheus 指标 |
-| `GET` | `/status` | 是 | 当前处理中的任务和并发状态 |
 
-除 `/healthz` 外，请求头都需要：
+请求头需要：
 
 ```http
 Authorization: Bearer <config.token>
@@ -169,20 +165,15 @@ proxy:
 
 ## 监控
 
-监控模块由 `prometheus` 和 `grafana` 两个容器组成：
+监控是独立前端页面，不属于使用者 API 文档：
 
-- `prometheus` 带 Bearer token 抓取 `http://xfetch-social:8080/metrics`，只在 Compose 内部网络访问；
-- `grafana` 预置 Prometheus 数据源和 `xfetch-social 监控` 面板，登录账号密码来自 `deploy/monitoring/grafana.ini`；
-- 面板包含：处理中请求、并发占用、当前 session、5 分钟错误数、HTTP 请求速率、抓取成功/错误速率、P95 耗时、session/并发趋势、错误码分布；
-- 当前任务明细仍通过 `GET /status` 查看。
+- **Grafana 面板**：`http://<host>:3000/`
+- `grafana` 已预置 Prometheus 数据源和 `xfetch-social 监控` 面板，登录账号密码来自 `deploy/monitoring/grafana.ini`
+- 面板包含：处理中请求、并发占用、当前 session、5 分钟错误数、HTTP 请求速率、抓取成功/错误速率、P95 耗时、session/并发趋势、错误码分布
+- `prometheus` 在 Compose 内部网络带 Bearer token 抓取指标，不对外暴露
+- 内部监控接口不面向使用者提供文档
 
-```bash
-TOKEN="<config.token>"
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1/status
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1/metrics
-```
-
-Grafana 地址：`http://<host>:3000/`。面板每 5 秒刷新，Prometheus 每 15 秒抓取一次。
+面板每 5 秒刷新，Prometheus 每 15 秒抓取一次。
 
 ## 部署文件
 
@@ -208,7 +199,7 @@ deploy/
 | 文档 | 面向 | 内容 |
 |---|---|---|
 | [docs/openapi.yaml](docs/openapi.yaml) | 使用者 | OpenAPI 3.1 契约，在线 API 文档的数据源 |
-| [docs/api.md](docs/api.md) | 使用者 | Markdown 版 API 参考：请求、响应、动作、session、错误码、监控接口 |
+| [docs/api.md](docs/api.md) | 使用者 | Markdown 版 API 参考：请求、响应、动作、session、错误码 |
 | [docs/dev/architecture.md](docs/dev/architecture.md) | 开发者 | 架构设计、运行模型、内部流程、部署与回滚 |
 | [docs/dev/development.md](docs/dev/development.md) | 开发者 | 本地开发、单元测试、E2E 测试 |
 | [e2e/README.md](e2e/README.md) | 开发者 | B 站/微博搜索 E2E 烟测 |
