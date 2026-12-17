@@ -43,6 +43,7 @@ flowchart LR
 ## 核心能力
 
 - **完整浏览器环境**：Go 单二进制 + `go-rod/rod` 通过 CDP 控制完整 Chromium；Linux 上用 Xvfb 运行有头模式。
+- **双取页模式**：默认使用完整 Chromium 渲染；`render_js=false` 时直接 HTTP 获取原始 HTML，适合 SSR/静态页面。
 - **页面动作**：支持 `click`、`scroll`、`fill_page`、`enter`、`wait selector`、`wait response`。
 - **请求级 Cookie**：按可注册父域注入，适配跨子域登录态；Cookie 只存在当前浏览器 context。
 - **会话复用**：通过 `keep_session` / `session_id` / `close_session` 在多个请求之间复用同一页面。
@@ -123,6 +124,7 @@ Authorization: Bearer <config.token>
 | `close_session` | 关闭 session，需带 `session_id` |
 | `timeout_ms` | 整个请求的总超时预算，默认 `60000`，范围 `1000`–`300000` |
 | `wait_ms` | 导航和页面动作完成后、读取内容前额外等待，默认 `0`，范围 `0`–`30000` |
+| `render_js` | 是否使用浏览器执行 JS，默认 `true`；设为 `false` 时直接 HTTP 拉原始 HTML，不支持 actions/session |
 
 ## 配置
 

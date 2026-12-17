@@ -38,6 +38,8 @@ paths:
 
         - `wait_ms` 在导航和页面动作完成后、读取内容前额外等待，计入 `timeout_ms` 总预算
 
+        - `render_js=false` 时不启动浏览器，直接通过 HTTP 获取服务端返回的原始 HTML；不能与 `actions`、`wait_ms`、`keep_session`、`session_id`、`close_session` 同时使用
+
         - 目标地址不能是 localhost、私网、回环、链路本地或云元数据地址
 
         '
@@ -253,6 +255,10 @@ components:
           maximum: 30000
           default: 0
           description: 导航和页面动作完成后、读取内容前额外等待的毫秒数，计入 timeout_ms 总预算
+        render_js:
+          type: boolean
+          default: true
+          description: 是否使用浏览器执行 JavaScript；设为 false 时直接通过 HTTP 获取原始 HTML，不启动 Chromium，也不能搭配 actions、wait_ms 或 session 字段
     ScrapeResponse:
       type: object
       description: 页面抓取或会话操作成功时的响应
@@ -325,6 +331,7 @@ components:
           - rate_limited
           - session_not_found
           - retryable
+          - too_large
           - internal_error
         message:
           type: string

@@ -194,7 +194,7 @@ deploy/
 - 配置 `proxy.server` 后，Chromium 启动时传入 `--proxy-server`；
 - 配置 `proxy.bypass` 时传入 `--proxy-bypass-list`；
 - 配置 `proxy.username` / `proxy.password` 时，通过 CDP Fetch 鉴权事件响应代理 407；
-- `/v1/scrape` 的条件请求 HTTP 回退也复用同一代理配置；
+- `/v1/scrape` 的条件请求 HTTP 回退和 `render_js=false` 的 HTTP 模式也复用同一代理配置；
 - 代理密码不进入日志和状态接口。
 
 ### 5.3 并发与会话
@@ -259,7 +259,8 @@ Authorization: Bearer <config.token>
   "session_id": null,
   "close_session": false,
   "timeout_ms": 60000,
-  "wait_ms": 0
+  "wait_ms": 0,
+  "render_js": true
 }
 ```
 
@@ -271,7 +272,8 @@ Authorization: Bearer <config.token>
 - `headers` 只允许 `If-None-Match`、`If-Modified-Since`；
 - `actions` 只允许白名单动作：`click`、`scroll`、`fill_page`、`enter`、`wait`；
 - `timeout_ms` 是**整个请求的总超时预算**，导航、Action、`wait_ms`、读取 HTML 共享剩余时间；
-- `wait_ms` 在导航和 Action 完成后、读取 HTML 前额外等待，范围 `0`–`30000`。
+- `wait_ms` 在导航和 Action 完成后、读取 HTML 前额外等待，范围 `0`–`30000`；
+- `render_js=false` 时不启动 Chromium，直接 HTTP GET 获取原始 HTML；与 `actions`、`wait_ms`、`keep_session`、`session_id`、`close_session` 互斥，响应体上限 10MB，重定向目标同样做私网地址校验。
 
 成功响应：
 
@@ -337,6 +339,7 @@ Authorization: Bearer <config.token>
 | `rate_limited` | 429 | 目标站点限流，可能带 `retry_after_s` |
 | `session_not_found` | 404 | session 已过期或不存在 |
 | `retryable` | 502/504 | 网络超时、目标 5xx、导航失败、session 忙碌或并发等待超时 |
+| `too_large` | 413 | HTTP 模式响应体超过 10MB |
 | `internal_error` | 500 | 服务内部错误 |
 
 风控页识别忽略 `<script>`/`<style>` 内容，避免正常页面中的隐藏弹窗或前端 bundle 误判。

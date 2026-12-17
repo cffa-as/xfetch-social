@@ -110,6 +110,9 @@ func (s *Service) Scrape(ctx context.Context, req Request) (interface{}, *APIErr
 	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, req.timeout())
 	defer cancel()
+	if !req.renderJS() {
+		return s.fetchHTTP(timeoutCtx, req)
+	}
 	if req.SessionID != "" {
 		return s.continueSession(timeoutCtx, req)
 	}

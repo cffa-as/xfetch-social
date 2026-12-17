@@ -31,6 +31,11 @@ type Request struct {
 	CloseSession bool              `json:"close_session,omitempty"`
 	TimeoutMs    *int              `json:"timeout_ms,omitempty"`
 	WaitMs       int               `json:"wait_ms,omitempty"`
+	RenderJS     *bool             `json:"render_js,omitempty"`
+}
+
+func (r *Request) renderJS() bool {
+	return r.RenderJS == nil || *r.RenderJS
 }
 
 func (r *Request) timeoutMs() int {
@@ -60,6 +65,17 @@ func (r *Request) Validate(ctx context.Context) *APIError {
 	}
 	if r.WaitMs < 0 || r.WaitMs > maxWaitMs {
 		return badParams(fmt.Sprintf("wait_ms must be between 0 and %d", maxWaitMs))
+	}
+	if !r.renderJS() {
+		if r.WaitMs > 0 {
+			return badParams("wait_ms requires render_js=true")
+		}
+		if len(r.Actions) > 0 {
+			return badParams("actions require render_js=true")
+		}
+		if r.KeepSession || r.SessionID != "" || r.CloseSession {
+			return badParams("sessions require render_js=true")
+		}
 	}
 	headers := make(map[string]string, len(r.Headers))
 	for k, v := range r.Headers {

@@ -10,6 +10,7 @@ import (
 
 func strPtr(s string) *string { return &s }
 func intPtr(n int) *int       { return &n }
+func boolPtr(b bool) *bool    { return &b }
 
 func TestValidateRequest(t *testing.T) {
 	base := func() Request { return Request{URL: "https://example.com/page"} }
@@ -44,6 +45,10 @@ func TestValidateRequest(t *testing.T) {
 		{"timeout too large", Request{URL: "https://example.com", TimeoutMs: intPtr(300001)}},
 		{"wait_ms negative", Request{URL: "https://example.com", WaitMs: -1}},
 		{"wait_ms too large", Request{URL: "https://example.com", WaitMs: 30001}},
+		{"http mode with wait_ms", Request{URL: "https://example.com", RenderJS: boolPtr(false), WaitMs: 1000}},
+		{"http mode with actions", Request{URL: "https://example.com", RenderJS: boolPtr(false), Actions: []action.Action{{Type: "enter"}}}},
+		{"http mode with keep_session", Request{URL: "https://example.com", RenderJS: boolPtr(false), KeepSession: true}},
+		{"http mode with session", Request{SessionID: "sess_x", RenderJS: boolPtr(false)}},
 		{"bad action", Request{URL: "https://example.com", Actions: []action.Action{{Type: "click"}}}},
 	}
 	for _, tc := range bad {
@@ -120,5 +125,24 @@ func TestContentWarning(t *testing.T) {
 	}
 	if got := contentWarning(204, 0, true); got != "" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestValidateAllowsHTTPMode(t *testing.T) {
+	r := Request{
+		URL:      "https://example.com/page",
+		Format:   "html",
+		Cookie:   "a=1",
+		RenderJS: boolPtr(false),
+	}
+	if apiErr := r.Validate(context.Background()); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if r.renderJS() {
+		t.Fatal("expected render_js=false")
+	}
+	defaultReq := Request{URL: "https://example.com/page"}
+	if !defaultReq.renderJS() {
+		t.Fatal("expected render_js default true")
 	}
 }
