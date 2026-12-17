@@ -61,7 +61,7 @@ xfetch-social/
     xfetch-social/
       main.go                # Go 程序入口：解析 -config、加载 YAML、组装依赖、启动 HTTP server
   internal/
-    config/                  # 环境变量读取、默认值、校验
+    config/                  # YAML 配置读取、默认值、校验
     fetch/                   # 抓取用例编排：导航、会话、动作、输出
     browser/                 # Chromium 启动、incognito context、页面生命周期
     session/                 # session 池、LRU 淘汰、空闲回收、并发限制
