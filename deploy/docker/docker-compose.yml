@@ -1,0 +1,13 @@
+services:
+  xfetch-social:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: xfetch-social:local
+    restart: unless-stopped
+    env_file:
+      - ../env/xfetch-social.env
+    ports:
+      - "80:80"
+    shm_size: "512m"
+    mem_limit: 1200m

@@ -61,16 +61,29 @@ Content-Type: application/json
 
 ## 部署
 
-部署文件在仓库的 `deploy/` 目录，与 `cmd/`、`internal/` 代码目录分离：
+推荐使用 Docker。部署文件在 `deploy/` 目录，与 `cmd/`、`internal/` 代码目录分离：
 
 ```text
 deploy/
-  systemd/xfetch-social.service
+  docker/Dockerfile
+  docker/docker-compose.yml
+  docker/entrypoint.sh
   env/xfetch-social.env.example
   scripts/healthcheck.sh
 ```
 
-真实 `.env` 不提交到仓库；部署时从 `deploy/env/xfetch-social.env.example` 复制并填写。环境变量说明见上方表格。
+构建并启动：
+
+```bash
+cp deploy/env/xfetch-social.env.example deploy/env/xfetch-social.env
+# 编辑 deploy/env/xfetch-social.env，设置真实 XFECTH_TOKEN
+
+docker compose -f deploy/docker/docker-compose.yml up -d --build
+```
+
+容器内会启动 Xvfb 和完整 Chromium；默认端口 80，`shm_size=512m`，`mem_limit=1200m`。
+
+真实 `.env` 不提交到仓库。非 Docker 部署可使用 `deploy/systemd/xfetch-social.service` 作为备选。
 
 ## 已知边界
 

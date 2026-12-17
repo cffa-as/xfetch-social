@@ -93,8 +93,12 @@ xfetch-social/
 
 ```text
 deploy/
+  docker/
+    Dockerfile
+    docker-compose.yml
+    entrypoint.sh
   systemd/
-    xfetch-social.service
+    xfetch-social.service      # 非 Docker 备选
   env/
     xfetch-social.env.example
   scripts/
@@ -391,26 +395,33 @@ sequenceDiagram
 
 ## 10. 部署
 
-部署文件放在同一仓库的 `deploy/` 目录，与代码目录分离：
+推荐 Docker 部署。部署文件放在同一仓库的 `deploy/` 目录，与代码目录分离：
 
 ```text
 deploy/
-  systemd/xfetch-social.service
+  docker/Dockerfile
+  docker/docker-compose.yml
+  docker/entrypoint.sh
   env/xfetch-social.env.example
+  systemd/xfetch-social.service   # 非 Docker 备选
   scripts/healthcheck.sh
 ```
 
-应用仓构建 `xfetch-social` 二进制，服务器安装到 `/opt/xfetch-social/xfetch-social`；systemd 通过 `xvfb-run` 启动，真实 `.env` 不提交到仓库。
-
-运行形态：
+镜像内固定 Go 二进制、完整 Chromium、Xvfb 和字体，启动入口：
 
 ```text
-systemd
-  -> xvfb-run
-  -> /opt/xfetch-social/xfetch-social
-  -> 完整 Chromium
-  -> 监听 :80
+tini -> xvfb-run -> /app/xfetch-social
 ```
+
+compose 配置包含：
+
+- `shm_size: 512m`
+- `mem_limit: 1200m`
+- `env_file: deploy/env/xfetch-social.env`
+- `restart: unless-stopped`
+- 容器内 `/healthz` 健康检查
+
+应用仓构建 `xfetch-social` 二进制，镜像 tag 对应应用版本；真实 `.env` 不提交到仓库。
 
 ## 11. 测试计划
 
