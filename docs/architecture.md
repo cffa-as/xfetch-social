@@ -67,7 +67,7 @@ xfetch-social/
     session/                 # session 池、LRU 淘汰、空闲回收、并发限制
     action/                  # Action 类型、校验、执行
     blocked/                 # 风控页识别（纯函数优先）
-    htmlmd/                  # HTML -> Markdown
+    htmlmd/                  # HTML -> Markdown（封装 github.com/JohannesKaufmann/html-to-markdown/v2）
     transport/
       httpapi/               # 路由、鉴权、JSON DTO、错误映射
   deploy/                    # 部署文件，与代码目录分离
@@ -352,7 +352,7 @@ sequenceDiagram
 ### 6.4 页面内容与格式
 
 - `format=html` 返回主 frame 当前 DOM 的序列化 HTML；
-- `format=markdown` 用固定 HTML→Markdown 库转换，保持链接、图片和代码块；
+- `format=markdown` 使用 Go 库 `github.com/JohannesKaufmann/html-to-markdown/v2` 转换，封装在 `internal/htmlmd`；保持链接、图片和代码块，并用样例做 Python `markdownify` 兼容回归；
 - 对 JSON API 场景，HTML 可能是 Chromium 的 `<pre>` 包装；当前版本不新增 raw 格式，调用方按 HTML 解析，后续如有需要再加 `format=raw/text`。
 
 ### 6.5 页面边界行为
