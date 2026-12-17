@@ -83,7 +83,7 @@ docker compose -f deploy/docker/docker-compose.yml up -d --build
 
 容器内会启动 Xvfb 和完整 Chromium；默认端口 80，`shm_size=512m`，`mem_limit=1200m`。
 
-真实 `.env` 不提交到仓库。非 Docker 部署可使用 `deploy/systemd/xfetch-social.service` 作为备选。
+真实 `.env` 不提交到仓库。
 
 ## 已知边界
 

@@ -43,7 +43,7 @@ Go 版目标：
 | 目录 | 内容 |
 |---|---|
 | `cmd/`、`internal/` | Go 应用源码和测试 |
-| `deploy/` | Docker、Xvfb 启动方式、环境变量模板、systemd 备选、部署和健康检查脚本 |
+| `deploy/` | Docker、Xvfb 启动方式、环境变量模板、部署和健康检查脚本 |
 | `docs/` | 架构和接口文档 |
 
 原则：
@@ -89,7 +89,28 @@ xfetch-social/
 - `blocked` 和 `htmlmd` 保持纯函数，方便单测；
 - 只有确有多个实现时才抽接口，避免为了“架构感”堆 interface。
 
-### 3.3 部署目录结构
+### 3.3 可维护性原则：站点无关
+
+`xfetch-social` 是一个**通用浏览器抓取服务**，不是社媒站点适配器集合。站点差异放在调用方或 xSite/worker 的站点配置里，服务内部不写站点分支。
+
+| 归属 | 内容 |
+|---|---|
+| `xfetch-social` 服务 | 浏览器启动、cookie 注入、页面导航、动作执行、超时、session、通用错误映射、HTML/Markdown 输出 |
+| 调用方 / xSite source / worker 配置 | 站点 URL 模板、查询词、Cookie、页面动作 `actions`、字段解析、站点专属验收 |
+
+具体约束：
+
+- 不在服务里写 `if site == "xiaohongshu"`、站点专用选择器或站点专用字段解析；
+- 站点差异通过请求参数表达：`url`、`cookie`、`headers`、`actions`、`timeout_ms`；
+- 新增站点优先验证能否只用现有参数组合完成；确实缺少通用能力时，再向 `/v2/scrape` 增加通用能力，不增加站点参数；
+- `blocked` 只保留通用 HTTP 状态和通用验证文案，站点专属的验证页/选择器由调用方决定是否重试或解析；
+- 站点配方（URL、Cookie、动作、解析）有独立配置和回归样例，变更不需要改服务代码或重新发版；
+- 对外契约保持 `/v2/scrape` 稳定，只做向后兼容的字段扩展；
+- 代码层保持简单依赖方向：`httpapi -> fetch -> browser/action/session`，不要让底层知道 HTTP 或站点概念。
+
+这样可维护性的核心是：**服务保持小而稳定，站点变化留在配置层**。不要为了“支持更多站点”不断往服务里加站点分支和解析代码。
+
+### 3.4 部署目录结构
 
 ```text
 deploy/
@@ -97,8 +118,6 @@ deploy/
     Dockerfile
     docker-compose.yml
     entrypoint.sh
-  systemd/
-    xfetch-social.service      # 非 Docker 备选
   env/
     xfetch-social.env.example
   scripts/
@@ -107,7 +126,7 @@ deploy/
 
 部署目录负责：
 
-- systemd unit；
+- Docker 镜像和 compose；
 - `xvfb-run` 启动参数；
 - `/opt/xfetch-social`、Chromium 路径、内存限制等机器配置；
 - 环境变量模板和真实 `.env` 的注入方式；
@@ -118,7 +137,7 @@ deploy/
 ### 4.1 进程与浏览器生命周期
 
 - 进程启动：读取配置，校验 `XFECTH_TOKEN`，启动一个 Chromium 实例。
-- Docker 中通过 `entrypoint.sh` 的 `xvfb-run` 启动 `xfetch-social`，Chromium 使用完整 Chromium 有头模式；非 Docker 可用 systemd 作为备选。
+- Docker 中通过 `entrypoint.sh` 的 `xvfb-run` 启动 `xfetch-social`，Chromium 使用完整 Chromium 有头模式。
 - 每个一次性请求使用独立 incognito context/page，请求结束关闭，避免 Cookie 互相污染。
 - 每个 `keep_session=true` 请求保留独立 incognito context/page，后续通过 `session_id` 复用。
 - 异常路径也必须关闭 context/page，不能泄漏浏览器资源。
@@ -137,8 +156,8 @@ deploy/
 
 ### 4.2 浏览器异常与健康检查
 
-- 进程启动时 Chromium 启动失败：直接退出，由 Docker `restart: unless-stopped` 或 systemd `Restart=on-failure` 重启。
-- 运行期 Chromium 崩溃：当前在途请求失败；如果浏览器实例无法恢复，进程退出，由 Docker/systemd 拉起，不在进程内做复杂 watchdog。
+- 进程启动时 Chromium 启动失败：直接退出，由 Docker `restart: unless-stopped` 重启。
+- 运行期 Chromium 崩溃：当前在途请求失败；如果浏览器实例无法恢复，进程退出，由 Docker 拉起，不在进程内做复杂 watchdog。
 - `/healthz` 保持简单，只返回服务存活和 session 计数（Docker HEALTHCHECK 调用容器内 `:8080`）：
 
 ```json
@@ -403,7 +422,6 @@ deploy/
   docker/docker-compose.yml
   docker/entrypoint.sh
   env/xfetch-social.env.example
-  systemd/xfetch-social.service   # 非 Docker 备选
   scripts/healthcheck.sh
 ```
 
