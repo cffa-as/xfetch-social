@@ -42,3 +42,37 @@ func TestValidateRejectsInvalidBounds(t *testing.T) {
 		t.Fatal("expected max_concurrency error")
 	}
 }
+
+func TestProxyConfig(t *testing.T) {
+	cfg := Default()
+	cfg.Token = "x"
+	cfg.Proxy.Server = "proxy.example.com:8080"
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Proxy.NormalizedServer(); got != "http://proxy.example.com:8080" {
+		t.Fatalf("NormalizedServer() = %q", got)
+	}
+	cfg.Proxy.Server = "socks5://proxy.example.com:1080"
+	cfg.Proxy.Username = "u"
+	cfg.Proxy.Password = "p"
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Proxy.HasAuth() || cfg.Proxy.NormalizedServer() != "socks5://proxy.example.com:1080" {
+		t.Fatalf("unexpected proxy config: %+v", cfg.Proxy)
+	}
+}
+
+func TestProxyConfigRejectsBadInput(t *testing.T) {
+	cfg := Default()
+	cfg.Token = "x"
+	cfg.Proxy.Username = "u"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected proxy.server requirement")
+	}
+	cfg.Proxy = ProxyConfig{Server: "ftp://proxy.example.com:21"}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected scheme validation error")
+	}
+}

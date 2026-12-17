@@ -9,3 +9,10 @@ session_idle_seconds: 300
 chromium_path: /usr/bin/chromium
 user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 timezone: "Asia/Shanghai"
+
+# 可选：出站代理。server 为空表示直连。
+proxy:
+  server: ""
+  username: ""
+  password: ""
+  bypass: ""

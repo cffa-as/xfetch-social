@@ -64,6 +64,12 @@ func (m *Manager) Start() error {
 		Delete("enable-automation").
 		Set("disable-gpu").
 		Set("disable-blink-features", "AutomationControlled")
+	if server := m.cfg.Proxy.NormalizedServer(); server != "" {
+		l.Proxy(server)
+		if bypass := strings.TrimSpace(m.cfg.Proxy.Bypass); bypass != "" {
+			l.Set("proxy-bypass-list", bypass)
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -133,6 +139,10 @@ type Page struct {
 
 	mainFrameID proto.PageFrameID
 
+	proxyUsername string
+	proxyPassword string
+	proxyAuth     bool
+
 	mu    sync.RWMutex
 	state State
 
@@ -160,7 +170,14 @@ func (m *Manager) NewPage(ctx context.Context, opts PageOptions) (*Page, error) 
 		return nil, fmt.Errorf("create page: %w", err)
 	}
 
-	pg := &Page{rodPage: p, incognito: incognito}
+	proxy := m.cfg.Proxy
+	pg := &Page{
+		rodPage:       p,
+		incognito:     incognito,
+		proxyUsername: proxy.Username,
+		proxyPassword: proxy.Password,
+		proxyAuth:     proxy.HasAuth(),
+	}
 	rp := p.Context(ctx)
 
 	fail := func(err error) (*Page, error) {
@@ -212,10 +229,15 @@ func (m *Manager) NewPage(ctx context.Context, opts PageOptions) (*Page, error) 
 
 	// Subscribe before enabling the Network domain so no early response is lost.
 	messages := p.Event()
+	go pg.track(messages)
 	if err := (proto.NetworkEnable{}).Call(rp); err != nil {
 		return fail(fmt.Errorf("enable network events: %w", err))
 	}
-	go pg.track(messages)
+	if pg.proxyAuth {
+		if err := (proto.FetchEnable{HandleAuthRequests: true}).Call(rp); err != nil {
+			return fail(fmt.Errorf("enable proxy auth handling: %w", err))
+		}
+	}
 	return pg, nil
 }
 
@@ -241,6 +263,23 @@ func (pg *Page) track(messages <-chan *rod.Message) {
 					pg.mu.Unlock()
 				}
 			}
+			continue
+		}
+		var paused proto.FetchRequestPaused
+		if msg.Load(&paused) {
+			_ = (proto.FetchContinueRequest{RequestID: paused.RequestID}).Call(pg.rodPage)
+			continue
+		}
+		var authRequired proto.FetchAuthRequired
+		if msg.Load(&authRequired) {
+			_ = (proto.FetchContinueWithAuth{
+				RequestID: authRequired.RequestID,
+				AuthChallengeResponse: &proto.FetchAuthChallengeResponse{
+					Response: proto.FetchAuthChallengeResponseResponseProvideCredentials,
+					Username: pg.proxyUsername,
+					Password: pg.proxyPassword,
+				},
+			}).Call(pg.rodPage)
 			continue
 		}
 		var navigated proto.PageFrameNavigated

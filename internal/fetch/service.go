@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -22,14 +23,30 @@ import (
 
 // Service owns the scrape use case.
 type Service struct {
-	cfg      config.Config
-	browser  *browser.Manager
-	sessions *session.Manager
+	cfg        config.Config
+	browser    *browser.Manager
+	sessions   *session.Manager
+	httpClient *http.Client
 }
 
 // New creates a fetch service.
 func New(cfg config.Config, b *browser.Manager, sessions *session.Manager) *Service {
-	return &Service{cfg: cfg, browser: b, sessions: sessions}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	if server := cfg.Proxy.NormalizedServer(); server != "" {
+		if proxyURL, err := url.Parse(server); err == nil {
+			if cfg.Proxy.HasAuth() {
+				proxyURL.User = url.UserPassword(cfg.Proxy.Username, cfg.Proxy.Password)
+			}
+			transport.Proxy = http.ProxyURL(proxyURL)
+		}
+	}
+	return &Service{
+		cfg:        cfg,
+		browser:    b,
+		sessions:   sessions,
+		httpClient: &http.Client{Transport: transport},
+	}
 }
 
 // Health returns current liveness and session counts.
@@ -281,8 +298,7 @@ func (s *Service) checkNotModified(ctx context.Context, req Request) (*ScrapeRes
 	for k, v := range req.Headers {
 		httpReq.Header.Set(k, v)
 	}
-	client := &http.Client{}
-	resp, err := client.Do(httpReq)
+	resp, err := s.httpClient.Do(httpReq)
 	if err != nil {
 		return nil, false
 	}

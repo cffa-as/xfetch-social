@@ -78,6 +78,11 @@ session_idle_seconds: 300
 chromium_path: /usr/bin/chromium
 user_agent: "Mozilla/5.0 ... Chrome/131.0.0.0 Safari/537.36"
 timezone: "Asia/Shanghai"
+proxy:
+  server: ""
+  username: ""
+  password: ""
+  bypass: ""
 ```
 
 | 字段 | 默认值 | 说明 |
@@ -90,6 +95,10 @@ timezone: "Asia/Shanghai"
 | `chromium_path` | 自动查找 | 完整 Chromium 可执行文件路径 |
 | `user_agent` | 桌面 Chrome UA | 默认 User-Agent |
 | `timezone` | `Asia/Shanghai` | 浏览器时区 |
+| `proxy.server` | 空 | 可选，出站代理地址，如 `http://host:port` 或 `socks5://host:port`；为空直连 |
+| `proxy.username` | 空 | 可选，代理认证用户名 |
+| `proxy.password` | 空 | 可选，代理认证密码 |
+| `proxy.bypass` | 空 | 可选，Chromium 代理绕过列表 |
 
 真实配置文件不提交到仓库。
 
