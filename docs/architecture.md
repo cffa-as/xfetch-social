@@ -156,6 +156,8 @@ deploy/
 
 浏览器可执行文件通过 `chromium_path` 配置指定，默认使用部署时安装的完整 Chromium。
 
+配置 `proxy.server` 后 Chromium 通过 `--proxy-server` 使用代理；配置代理认证时通过 CDP Fetch 鉴权事件提供用户名密码；条件请求 HTTP 回退也使用同一代理配置。
+
 ### 4.2 浏览器异常与健康检查
 
 - 进程启动时 Chromium 启动失败：直接退出，由 Docker `restart: unless-stopped` 重启。
@@ -401,6 +403,11 @@ session_idle_seconds: 300
 chromium_path: /usr/bin/chromium
 user_agent: "Mozilla/5.0 ... Chrome/131.0.0.0 Safari/537.36"
 timezone: "Asia/Shanghai"
+proxy:
+  server: ""
+  username: ""
+  password: ""
+  bypass: ""
 ```
 
 | 字段 | 默认值 | 说明 |
@@ -413,6 +420,9 @@ timezone: "Asia/Shanghai"
 | `chromium_path` | 自动查找 | 完整 Chromium 可执行文件路径 |
 | `user_agent` | 桌面 Chrome UA | 默认 User-Agent |
 | `timezone` | `Asia/Shanghai` | 浏览器时区 |
+| `proxy.server` | 空 | 可选，出站代理地址（`http` / `https` / `socks4` / `socks5`） |
+| `proxy.username` / `proxy.password` | 空 | 可选，代理认证凭据 |
+| `proxy.bypass` | 空 | 可选，Chromium 代理绕过列表 |
 
 配置加载规则：
 
@@ -424,7 +434,7 @@ timezone: "Asia/Shanghai"
 ## 8. 安全与边界
 
 - `/v2/scrape` 校验 Bearer token，请求体限制 1MB；
-- 不打印 token、Cookie、HTML 正文；
+- 不打印 token、Cookie、代理密码、HTML 正文；
 - 默认拒绝 loopback/private/link-local/metadata 地址；
 - Action 只支持白名单，不执行任意 JS。
 
