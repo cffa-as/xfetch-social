@@ -5,7 +5,7 @@
 
 ## 1. 背景与目标
 
-`xfetch-social` 是 xfetch 的社媒浏览器变体，当前主要用于小红书、B 站、微信公众号等站点的 HTML 抓取。Python 版使用 FastAPI + Playwright，能工作，但部署依赖 Python venv、Playwright driver 和浏览器安装流程，服务形态不够轻。
+`xfetch-social` 是 xfetch 的社媒浏览器变体，当前主要用于小红书、B 站等可通过公开网页/浏览器访问的站点 HTML 抓取。Python 版使用 FastAPI + Playwright，能工作，但部署依赖 Python venv、Playwright driver 和浏览器安装流程，服务形态不够轻。
 
 Go 版目标：
 
@@ -20,6 +20,7 @@ Go 版目标：
 - 不做账号注册、登录、验证码绕过；
 - 不承诺突破平台风控；
 - 不在 Go 版中引入新的站点头或自动登录逻辑；
+- 不支持微信公众号账号搜索和认证主体获取（需要微信客户端会话，不属于浏览器网页抓取能力）；
 - 不把 xfetch 主仓和本服务合并发布。
 
 ## 2. 选型：Go + go-rod/rod
@@ -453,8 +454,6 @@ systemd
 | 小红书用户搜索 | 搜索页 URL + 企业 Cookie + click `#user` + wait `.user-list-item` | 返回 30 条账号卡片 HTML，含昵称、用户 ID、行业标签、企业认证图标 |
 | 小红书账号主页 | 主页 URL + Cookie | 返回 `basicInfo`、`desc`、`verifyInfo` 等 SSR 数据 |
 | B 站账号资料 | B 站用户页或公开 card 接口 | 能拿到昵称、`official_verify.desc` |
-| 微信文章页 | 完整 `sn/chksm` URL + 微信移动端 UA | 返回真实文章 HTML，含标题、公众号昵称、`__biz` |
-| 微信认证页 | `getverifyinfo` URL | 仍返回“请在微信客户端打开”，不误判为成功 |
 | Session 复用 | 先 `keep_session=true`，再带 `session_id` 执行 click | 第二次请求复用同一页面/Cookie 状态 |
 | 失败场景 | 风控页、404、429、超时 | 返回对应错误码且不留下 session/浏览器资源 |
 
@@ -474,5 +473,6 @@ systemd
 1. 选 `go-rod/rod` 是否认可？还是更偏向 `chromedp`？
 2. Session 达到 `MAX_SESSIONS` 且无 idle 可淘汰时返回 `too_many_sessions`，是否接受？
 3. 是否需要在第一版就支持 `format=raw/text`（用于 B 站公开 JSON 接口这类页面）？
-4. 微信文章页需要移动端微信 UA：请求级 `user_agent` 是否够用，还是需要按站点维护 profile 配置？
+4. 如果后续需要抓取微信公众号公开文章页，请求级 `user_agent` 是否够用，还是需要按站点维护 profile 配置？
+6. 微信公众号不在支持范围内，是否同意在 README/接口文档中明确标注？
 5. 是否保留 Python 版一个发布周期作为回滚？我建议保留。
