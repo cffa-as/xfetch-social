@@ -33,42 +33,82 @@ Go 版目标：
 | `playwright-go` | 不优先 | 仍需 Playwright driver 和浏览器安装流程，没有达到“Go 单二进制”的主要收益 |
 | 继续 Python | 保留回滚 | 已验证过小红书、B 站、微信文章链路，Go 版完成 parity 前继续保留 |
 
-## 3. 总体结构
+## 3. 仓库边界与代码结构
 
-```mermaid
-flowchart LR
-    C[调用方] -->|HTTP /v2/scrape| S[HTTP Server]
-    S --> A[Auth / Validation]
-    A --> SM[Session Manager]
-    A --> SC[Scrape Service]
-    SC --> BM[Browser Manager]
-    SC --> AC[Action Runner]
-    SC --> BD[Blocked Detector]
-    SC --> MD[HTML to Markdown]
-    SM --> BM
-    BM --> CH[Full Chromium under Xvfb]
-```
+### 3.1 仓库边界
 
-建议代码结构：
+应用代码和部署配置分开维护：
+
+| 仓库 | 内容 | 不包含 |
+|---|---|---|
+| `xfetch-social` | Go 应用源码、测试、构建脚本、接口文档 | systemd、Xvfb 配置、机器路径、环境 `.env`、服务器脚本 |
+| `xfetch-social-deploy`（或现有 infra/deploy 仓） | systemd unit、Xvfb 配置、部署脚本、环境变量模板、机器路径 | 业务代码、浏览器操作逻辑 |
+
+原因：
+
+- 应用发布和机器部署是两种节奏，混在一起会让代码历史被环境配置污染；
+- 部署仓包含内部路径、端口、机器约定，不适合和公开代码仓混在一起；
+- 应用仓可以独立测试、构建、发版本；部署仓只负责“把某个版本跑起来”。
+
+如果团队暂时不想拆仓库，至少在应用仓中不保存部署文件；部署配置通过独立目录或现有运维仓管理。
+
+### 3.2 应用仓结构
 
 ```text
 xfetch-social/
-  main.go
+  cmd/
+    xfetch-social/
+      main.go                # 仅做启动 wiring：config -> service -> http server
+  internal/
+    config/                  # 环境变量读取、默认值、校验
+    fetch/                   # 抓取用例编排：导航、会话、动作、输出
+    browser/                 # Chromium 启动、incognito context、页面生命周期
+    session/                 # session 池、LRU 淘汰、空闲回收、并发限制
+    action/                  # Action 类型、校验、执行
+    detect/                  # 风控页识别（纯函数优先）
+    htmlmd/                  # HTML -> Markdown
+    transport/
+      httpapi/               # 路由、鉴权、JSON DTO、错误映射
   go.mod
   go.sum
-  internal/
-    config/        # 环境变量与默认值
-    server/        # HTTP 路由、鉴权、请求/响应模型
-    browser/       # Chromium 启动、context/page、资源释放
-    session/       # session 池、LRU 淘汰、空闲回收、并发控制
-    scrape/        # 导航、Cookie、Action、HTML/Markdown
-    blocked/       # 风控页识别
-  deploy/
-    xfetch-social.service
+  Makefile                   # build/test/lint
+  README.md                  # 开发、测试、接口说明
+  testdata/
   docs/
     architecture.md
+```
+
+约束：
+
+- `cmd/xfetch-social/main.go` 不写业务逻辑，只负责组装依赖；
+- `transport/httpapi` 不直接操作浏览器，只调用 `fetch` 用例；
+- `fetch` 负责流程编排，不关心 HTTP 细节；
+- `browser` 封装 Chromium/CDP，后续替换 rod/chromedp 时不影响 HTTP 层；
+- `detect` 和 `htmlmd` 保持纯函数，方便单测；
+- 只有确有多个实现时才抽接口，避免为了“架构感”堆 interface。
+
+### 3.3 部署仓结构
+
+```text
+xfetch-social-deploy/
+  systemd/
+    xfetch-social.service
+  xvfb/
+    xvfb.conf
+  env/
+    xfetch-social.env.example
   scripts/
+    deploy.sh
     healthcheck.sh
+  README.md
+```
+
+部署仓通过版本号或二进制/镜像 tag 引用应用仓产物，例如：
+
+```text
+xfetch-social v0.1.0
+  -> 部署仓固定版本
+  -> systemd 启动 /opt/xfetch-social/xfetch-social
 ```
 
 ## 4. 运行模型
@@ -266,7 +306,25 @@ sequenceDiagram
 - 不提供 SSRF 白名单扩展：`xfetch-social` 是内部抓取服务，但仍建议只在内网暴露。
 - 不保存用户 Cookie 到磁盘；session 只存在进程内存。
 
-## 9. 部署
+## 9. 部署边界
+
+部署配置不放在 `xfetch-social` 应用仓中，统一放在部署仓 `xfetch-social-deploy` 或现有 infra/deploy 仓。
+
+应用仓只产出：
+
+- `xfetch-social` Go 二进制；
+- 版本 tag；
+- 可选的容器镜像（如果团队采用容器部署）。
+
+部署仓负责：
+
+- systemd unit；
+- `xvfb-run` 启动参数；
+- `/opt/xfetch-social`、Chromium 路径、内存限制等机器配置；
+- 环境变量模板和真实 `.env` 的注入方式；
+- 发布、回滚、健康检查脚本。
+
+运行形态保持不变：
 
 ```text
 systemd
@@ -275,17 +333,6 @@ systemd
   -> 启动完整 Chromium
   -> 监听 :80
 ```
-
-推荐目录：
-
-```text
-/opt/xfetch-social/
-  xfetch-social
-  .env
-  .browsers/
-```
-
-systemd 继续使用 `MemoryMax` 限制内存，建议根据机器配置设置并发和 memory limit。
 
 ## 10. 测试计划
 
@@ -326,7 +373,8 @@ systemd 继续使用 `MemoryMax` 限制内存，建议根据机器配置设置�
 ## 12. 待 review 的问题
 
 1. 选 `go-rod/rod` 是否认可？还是更偏向 `chromedp`？
-2. Session 达到 `MAX_SESSIONS` 时，是继续淘汰最久未用，还是直接返回 `too_many_sessions`？
-3. 是否需要第一版就支持请求级 `user_agent`（用于微信公众号移动端页面）？
-4. `wait_for response` 的匹配规则需要和现有调用方确认：按 URL 子串、method 还是状态码？
-5. 是否保留 Python 版一个发布周期作为回滚？我建议保留。
+2. 应用仓和部署仓拆成两个仓库是否认可？部署仓用新建 `xfetch-social-deploy` 还是挂到现有 infra 仓？
+3. Session 达到 `MAX_SESSIONS` 时，是继续淘汰最久未用，还是直接返回 `too_many_sessions`？
+4. 是否需要第一版就支持请求级 `user_agent`（用于微信公众号移动端页面）？
+5. `wait_for response` 的匹配规则需要和现有调用方确认：按 URL 子串、method 还是状态码？
+6. 是否保留 Python 版一个发布周期作为回滚？我建议保留。
