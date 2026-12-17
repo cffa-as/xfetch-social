@@ -25,14 +25,14 @@ Go 版目标：
 
 ## 2. 选型：Go + go-rod/rod
 
-推荐使用 `github.com/go-rod/rod`，直接通过 Chrome DevTools Protocol 控制 Chromium。
+已确定使用 `github.com/go-rod/rod`，直接通过 Chrome DevTools Protocol 控制 Chromium。
 
 | 方案 | 结论 | 原因 |
 |---|---|---|
-| `go-rod/rod` | 推荐 | 单二进制，直接 CDP，不依赖 Node/Playwright driver；API 足够支撑页面导航、Cookie、点击、输入、等待和获取 HTML |
-| `chromedp` | 备选 | 同样直接 CDP，但低层 API 更啰嗦，动作和会话封装代码更多 |
-| `playwright-go` | 不优先 | 仍需 Playwright driver 和浏览器安装流程，没有达到“Go 单二进制”的主要收益 |
-| 继续 Python | 保留回滚 | 已验证过小红书、B 站等社媒页面链路，Go 版完成 parity 前继续保留 |
+| `go-rod/rod` | **已选** | API 抽象比 chromedp 高，支持导航、Cookie、点击、输入、等待、CDP 事件监听；单二进制，不依赖 Node/Playwright driver |
+| `chromedp` | 未选 | 同样直接 CDP，但动作、会话和等待封装需要更多样板代码 |
+| `playwright-go` | 未选 | 仍需 Playwright driver 和浏览器安装流程，没有达到“Go 单二进制”的主要收益 |
+| 继续 Python | 保留一周期回滚 | 已验证过小红书、B 站等社媒页面链路，Go 版完成 parity 后保留一个发布周期作为回滚 |
 
 ## 3. 仓库边界与代码结构
 
@@ -505,7 +505,7 @@ compose 配置包含：
 5. 回滚方式：切回旧镜像 tag 并重启容器；
 6. 对外 API 不变，调用方无需改地址或 token。
 
-## 13. 待 review 的问题
+## 13. 已确认决策
 
-1. 选 `go-rod/rod` 是否认可？还是更偏向 `chromedp`？
-2. 是否保留 Python 版一个发布周期作为回滚？我建议保留。
+1. 使用 `go-rod/rod`，直接通过 CDP 控制完整 Chromium。
+2. Python 版保留一个发布周期作为回滚；Go 版完成合同回归和 smoke test 后再切流量。
