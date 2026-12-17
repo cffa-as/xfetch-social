@@ -27,7 +27,7 @@ xfetch 的社媒浏览器变体，面向需要完整浏览器环境、登录态 
 请求头：
 
 ```http
-Authorization: Bearer <XFECTH_TOKEN>
+Authorization: Bearer <config.token>
 Content-Type: application/json
 ```
 

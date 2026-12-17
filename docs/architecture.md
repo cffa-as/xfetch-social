@@ -138,7 +138,7 @@ deploy/
 
 ### 4.1 进程与浏览器生命周期
 
-- 进程启动：读取配置，校验 `XFECTH_TOKEN`，启动一个 Chromium 实例。
+- 进程启动：读取 YAML 配置，校验 `token`，启动一个 Chromium 实例。
 - Docker 中通过 `entrypoint.sh` 的 `xvfb-run` 启动 `xfetch-social`，Chromium 使用完整 Chromium 有头模式。
 - 每个一次性请求使用独立 incognito context/page，请求结束关闭，避免 Cookie 互相污染。
 - 每个 `keep_session=true` 请求保留独立 incognito context/page，后续通过 `session_id` 复用。
@@ -154,7 +154,7 @@ deploy/
 --disable-blink-features=AutomationControlled
 ```
 
-浏览器可执行文件通过 `XFECTH_CHROMIUM_PATH` 指定，默认使用部署时安装的完整 Chromium。
+浏览器可执行文件通过 `chromium_path` 配置指定，默认使用部署时安装的完整 Chromium。
 
 ### 4.2 浏览器异常与健康检查
 
@@ -172,9 +172,9 @@ deploy/
 
 ### 4.3 并发与会话
 
-- `XFECTH_MAX_CONCURRENCY`：全局 semaphore，限制同时执行的页面抓取数；续用 `session_id` 的请求也占用名额。
-- `XFECTH_MAX_SESSIONS`：最多保留的会话数。
-- `XFECTH_SESSION_IDLE_SECONDS`：会话空闲回收时间，后台定时清理。
+- `max_concurrency`：全局 semaphore，限制同时执行的页面抓取数；续用 `session_id` 的请求也占用名额。
+- `max_sessions`：最多保留的会话数。
+- `session_idle_seconds`：会话空闲回收时间，后台定时清理。
 - session 记录只需要保存 context/page、`last_used` 和互斥锁，不引入正式状态机。
 - 达到 `MAX_SESSIONS` 时优先淘汰最久未使用的空闲 session；如果所有 session 都在执行中，返回 `503 retryable`，不关闭 active session。
 - 同一 session 上的续操作串行执行；`close_session` 等待该 session 当前操作结束。
@@ -198,7 +198,7 @@ deploy/
 请求头：
 
 ```http
-Authorization: Bearer <XFECTH_TOKEN>
+Authorization: Bearer <config.token>
 Content-Type: application/json
 ```
 
@@ -441,7 +441,7 @@ deploy/
   docker/Dockerfile
   docker/docker-compose.yml
   docker/entrypoint.sh
-  env/xfetch-social.env.example
+  config/xfetch-social.yaml.example
   scripts/healthcheck.sh
 ```
 
@@ -460,7 +460,7 @@ compose 配置包含：
 - `restart: unless-stopped`
 - Docker HEALTHCHECK 调用容器内 `127.0.0.1:8080/healthz`
 
-应用仓构建 `xfetch-social` 二进制，镜像 tag 对应应用版本；真实 `.env` 不提交到仓库。
+应用仓构建 `xfetch-social` 二进制，镜像 tag 对应应用版本；真实配置文件不提交到仓库。
 
 ## 11. 测试计划
 
