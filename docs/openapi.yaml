@@ -2,12 +2,10 @@ openapi: 3.1.0
 info:
   title: xfetch-social API
   version: 0.1.0
-  description: 'xfetch-social 面向社媒与动态网页的浏览器抓取服务，支持页面渲染、Cookie 注入、页面动作和会话复用。
+  description: 'xfetch-social 提供面向动态网页的浏览器抓取能力：打开页面、按需注入 Cookie、执行页面动作，并返回 HTML 或 Markdown。
 
 
-    所有接口使用 `Authorization: Bearer <token>` 认证。
-
-    最近修改：2026-12-17。'
+    所有接口使用 `Authorization: Bearer <token>` 认证。'
 servers:
 - url: /
   description: 当前部署地址
@@ -15,36 +13,17 @@ security:
 - bearerAuth: []
 tags:
 - name: 页面抓取
-  description: 渲染页面、执行页面动作并管理会话
+  description: 页面抓取、动作执行与会话管理
 paths:
   /v1/scrape:
     post:
       tags:
       - 页面抓取
       summary: 页面抓取与会话操作
-      description: '在隔离的浏览器上下文中打开目标页面，按需注入 Cookie、执行页面动作并返回 HTML 或 Markdown。
+      description: '在隔离的浏览器上下文中打开目标页面，按需注入 Cookie、执行页面动作，并返回 HTML 或 Markdown。
 
 
-        可通过 `keep_session`、`session_id` 和 `close_session` 在同一会话中连续完成多步操作。
-
-
-        请求约束：
-
-        - `url` 与 `session_id` 互斥，两者至少提供一个
-
-        - `close_session` 必须配合 `session_id` 使用，且不能同时传入 `actions` 或 `keep_session`
-
-        - `headers` 支持受控的通用请求头；`Cookie`、`Host`、传输层头、代理转发头等禁止传入
-
-        - `timeout_ms` 为整个请求的总超时预算，导航、页面动作和内容读取共享剩余时间
-
-        - `wait_ms` 在导航和页面动作完成后、读取内容前额外等待，计入 `timeout_ms` 总预算
-
-        - `fetch_mode` 默认为 `auto`：先尝试 HTTP，遇空壳页面、风控拦截或网络层失败时自动升级浏览器；`fetch_mode=http` 时不启动浏览器，不能与 `actions`、`wait_ms`、`keep_session`、`session_id`、`close_session` 同时使用
-
-        - 目标地址不能是 localhost、私网、回环、链路本地或云元数据地址
-
-        '
+        可通过 `keep_session`、`session_id` 和 `close_session` 在同一会话中连续完成多步操作。`url` 与 `session_id` 二选一；`close_session` 必须配合 `session_id` 使用。'
       requestBody:
         required: true
         content:
@@ -194,6 +173,8 @@ components:
       description: 单个动作的超时时间；仍受请求 timeout_ms 总预算限制
     ClickAction:
       type: object
+      title: 点击元素
+      description: 点击页面上匹配的元素
       additionalProperties: false
       required:
       - type
@@ -209,6 +190,8 @@ components:
           $ref: '#/components/schemas/ActionTimeout'
     FillAction:
       type: object
+      title: 填写输入
+      description: 清空输入框并填写指定内容
       additionalProperties: false
       required:
       - type
@@ -228,6 +211,8 @@ components:
           $ref: '#/components/schemas/ActionTimeout'
     PressAction:
       type: object
+      title: 按键
+      description: 向页面或指定元素发送键盘按键
       additionalProperties: false
       required:
       - type
@@ -246,6 +231,8 @@ components:
           $ref: '#/components/schemas/ActionTimeout'
     ScrollAction:
       type: object
+      title: 滚动页面
+      description: 滚动到指定元素或按距离滚动
       additionalProperties: false
       required:
       - type
@@ -264,6 +251,8 @@ components:
           $ref: '#/components/schemas/ActionTimeout'
     WaitForSelectorAction:
       type: object
+      title: 等待元素
+      description: 等待元素达到指定状态
       additionalProperties: false
       required:
       - type
@@ -284,10 +273,17 @@ components:
           - detached
           default: visible
           description: 等待的元素状态
+          x-enum-descriptions:
+            visible: 元素可见
+            attached: 元素已挂载到 DOM
+            hidden: 元素不可见
+            detached: 元素已从 DOM 移除
         timeout_ms:
           $ref: '#/components/schemas/ActionTimeout'
     WaitForResponseAction:
       type: object
+      title: 等待响应
+      description: 等待 URL 包含指定子串的网络响应
       additionalProperties: false
       required:
       - type
@@ -316,6 +312,9 @@ components:
           - markdown
           default: markdown
           description: 返回格式
+          x-enum-descriptions:
+            html: 返回渲染后的 HTML
+            markdown: 转换为 Markdown 后返回
         cookie:
           type: string
           description: Cookie 请求头字符串，按父域注入当前浏览器 context
@@ -327,32 +326,32 @@ components:
             type: string
         actions:
           type: array
-          description: 按顺序执行的页面动作
+          description: 按顺序执行的页面动作；动作超时仍受 timeout_ms 总预算限制
           items:
             $ref: '#/components/schemas/Action'
         keep_session:
           type: boolean
           default: false
-          description: 保留浏览器上下文并在响应中返回 session_id
+          description: 保留浏览器上下文，并在响应中返回 session_id
         session_id:
           type: string
-          description: 复用已有 session；与 url 互斥
+          description: 复用已有会话；与 url 互斥
         close_session:
           type: boolean
           default: false
-          description: 关闭 session；必须带 session_id，不能和 actions、keep_session 同时使用
+          description: 关闭指定会话；必须配合 session_id，且不能与 actions、keep_session 同时使用
         timeout_ms:
           type: integer
           minimum: 1000
           maximum: 300000
           default: 60000
-          description: 整个请求的总超时预算
+          description: 整个请求的总超时预算，包含导航、页面动作、等待和内容读取
         wait_ms:
           type: integer
           minimum: 0
           maximum: 30000
           default: 0
-          description: 导航和页面动作完成后、读取内容前额外等待的毫秒数，计入 timeout_ms 总预算
+          description: 页面动作完成后、读取内容前额外等待的毫秒数，计入 timeout_ms 总预算
         fetch_mode:
           type: string
           enum:
@@ -360,7 +359,11 @@ components:
           - browser
           - http
           default: auto
-          description: '取页模式。auto：先尝试 HTTP，遇空壳页面、风控拦截或网络层失败时升级浏览器；browser：始终使用 Chromium；http：不启动 Chromium，也不能搭配 actions、wait_ms 或 session 字段'
+          description: 取页模式
+          x-enum-descriptions:
+            auto: 先尝试 HTTP，遇空壳页面、风控拦截或网络层失败时自动升级浏览器
+            browser: 始终使用 Chromium 浏览器
+            http: 仅使用 HTTP，不启动 Chromium；不能搭配 actions、wait_ms 或 session 字段
 
     ScrapeResponse:
       type: object
@@ -414,6 +417,9 @@ components:
           - http
           - browser
           description: 实际执行的取页模式；fetch_mode=auto 时用于判断是否发生浏览器升级
+          x-enum-descriptions:
+            http: 本次由 HTTP 直接返回
+            browser: 本次由 Chromium 渲染返回
     CloseResponse:
       type: object
       description: 关闭会话成功时的响应
@@ -421,11 +427,14 @@ components:
         success:
           type: boolean
           const: true
+          description: 请求是否成功
         closed:
           type: boolean
           const: true
+          description: 会话是否已关闭
         session_id:
           type: string
+          description: 已关闭的会话 ID
     ErrorDetail:
       type: object
       properties:
@@ -442,10 +451,22 @@ components:
           - retryable
           - too_large
           - internal_error
+          x-enum-descriptions:
+            unauthorized: Bearer token 缺失或错误
+            bad_params: 请求参数校验失败
+            blocked: 目标页被风控、验证码或登录墙拦截
+            not_found: 目标页不存在
+            rate_limited: 目标站点限流
+            session_not_found: 会话不存在或已过期
+            retryable: 目标页临时错误、导航失败或超时，可重试
+            too_large: 目标页面内容超过大小限制
+            internal_error: 服务内部错误
         message:
           type: string
+          description: 错误描述
         retryable:
           type: boolean
+          description: 是否可以重试
         target_status:
           type: integer
           description: 目标页面状态码，仅目标页错误时出现
@@ -468,6 +489,9 @@ components:
           - http
           - browser
           description: 进入取页阶段后失败时的实际取页模式；参数校验、鉴权等阶段不返回
+          x-enum-descriptions:
+            http: 本次由 HTTP 直接返回
+            browser: 本次由 Chromium 渲染返回
         error:
           $ref: '#/components/schemas/ErrorDetail'
         status:

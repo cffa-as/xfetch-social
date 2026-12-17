@@ -21,6 +21,9 @@
         mcp: { disabled: true },
         showDeveloperTools: 'never',
         layout: 'modern',
+        localization: { locale: 'zh-CN' },
+        orderSchemaPropertiesBy: 'preserve',
+        orderRequiredPropertiesFirst: false,
         showSidebar: true,
         hideModels: true,
         hideDownloadButton: true,
@@ -28,9 +31,78 @@
         hideClientButton: true,
         defaultOpenAllTags: true,
         customCss: `
+          :root {
+            --scalar-color-accent: #1d4ed8;
+            --scalar-background-2: #f7f8fa;
+            --scalar-sidebar-background-1: #f7f8fa;
+            --scalar-radius: 8px;
+            --scalar-radius-lg: 12px;
+          }
           body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
               "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+          }
+          .scalar-reference-intro-clients {
+            display: none;
+          }
+          .property {
+            padding-top: 12px;
+            padding-bottom: 12px;
+          }
+          .property-heading {
+            align-items: baseline;
+            gap: 8px;
+          }
+          .property-name {
+            min-width: 132px;
+            font-weight: 600;
+          }
+          .property-description {
+            margin-top: 4px;
+            line-height: 1.6;
+          }
+          .property-enum {
+            margin-top: 8px;
+          }
+          .property-enum-property-names {
+            display: none !important;
+          }
+          .property-enum-values {
+            margin: 0;
+            padding-left: 12px;
+            border-left: 2px solid var(--scalar-border-color);
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+          }
+          .property-enum-value {
+            width: 100%;
+          }
+          .property-enum-value-content {
+            display: flex !important;
+            flex-direction: row !important;
+            align-items: baseline;
+            width: 100% !important;
+            gap: 10px;
+          }
+          .property-enum-value-label {
+            min-width: 58px;
+            padding: 1px 6px;
+            border: 1px solid var(--scalar-border-color);
+            border-radius: 4px;
+            background: var(--scalar-background-2);
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 12px;
+            text-align: center;
+          }
+          .property-enum-value-description {
+            flex: 1 1 auto !important;
+            min-width: 0;
+            color: var(--scalar-color-2);
+            line-height: 1.5;
+          }
+          .property-enum-value-description .markdown p {
+            margin: 0;
           }
         `,
       });
