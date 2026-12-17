@@ -181,7 +181,7 @@ deploy/
 
 ### 5.1 `GET /healthz`
 
-保持无鉴权，用于 systemd / 探活：
+保持无鉴权，用于 Docker HEALTHCHECK / 探活：
 
 ```json
 {
@@ -397,7 +397,7 @@ sequenceDiagram
 | `XFECTH_TIMEZONE` | `Asia/Shanghai` | 浏览器时区 |
 | `XFECTH_BIND_ADDR` | `:80` | HTTP 监听地址；Docker 镜像默认 `:8080` |
 
-环境变量名继续保留 `XFECTH_` 前缀，兼容现有 systemd `.env`。
+环境变量名继续保留 `XFECTH_` 前缀，兼容现有部署 `.env`。
 
 ## 8. 安全与边界
 
@@ -408,7 +408,7 @@ sequenceDiagram
 
 ## 9. 日志
 
-- 结构化 JSON 日志输出到 stdout，由 systemd journal 收集；
+- 结构化 JSON 日志输出到 stdout，由 Docker 日志收集；
 - 只记录 `request_id`、HTTP 状态、耗时、错误码、并发/session 计数；
 - 禁止输出 Cookie、token 和 HTML 正文。
 
@@ -479,9 +479,9 @@ compose 配置包含：
 
 1. Go 版先监听测试端口，例如 `:8081`；
 2. 用相同请求对比 Python 版和 Go 版的 `final_url`、`html`、`status`、`session_id`；
-3. 通过 smoke test 和合同回归后，更新 `deploy/systemd/xfetch-social.service` 指向 Go 二进制；
-4. Python 版保留一个版本周期，作为回滚；
-5. 回滚方式：systemd 执行旧 Python 单元并恢复旧端口；
+3. 通过 smoke test 和合同回归后，构建新的 Docker 镜像并更新 compose 镜像 tag；
+4. Python 版镜像/二进制保留一个版本周期，作为回滚；
+5. 回滚方式：切回旧镜像 tag 并重启容器；
 6. 对外 API 不变，调用方无需改地址或 token。
 
 ## 13. 待 review 的问题
