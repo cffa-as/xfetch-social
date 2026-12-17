@@ -68,15 +68,22 @@
             display: none !important;
           }
           .property-enum-values {
-            margin: 0;
-            padding-left: 12px;
-            border-left: 2px solid var(--scalar-border-color);
+            margin: 8px 0 0 !important;
+            padding-left: 0 !important;
+            border-left: none !important;
             display: flex;
             flex-direction: column;
             gap: 6px;
           }
           .property-enum-value {
             width: 100%;
+            position: static !important;
+            padding-left: 0 !important;
+          }
+          .property-enum-value::before,
+          .property-enum-value::after {
+            display: none !important;
+            content: none !important;
           }
           .property-enum-value-content {
             display: flex !important;
@@ -84,6 +91,11 @@
             align-items: baseline;
             width: 100% !important;
             gap: 10px;
+          }
+          .property-enum-value-label::before,
+          .property-enum-value-label::after {
+            display: none !important;
+            content: none !important;
           }
           .property-enum-value-label {
             min-width: 58px;
