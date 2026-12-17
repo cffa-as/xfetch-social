@@ -97,7 +97,8 @@ xfetch-social/
     httpapi/                 # 路由、鉴权、HTTP DTO、metrics、status
   deploy/                    # Docker、文档、监控配置
   docs/
-    api.md                   # 面向使用者 API 文档（docs 服务）
+    openapi.yaml             # OpenAPI 3.1 契约（docs 服务数据源）
+    api.md                   # Markdown 版 API 使用说明
     dev/
       architecture.md        # 面向开发者架构文档
       development.md         # 面向开发者开发与测试文档
@@ -144,15 +145,19 @@ httpapi -> fetch -> browser / session / action / blocked / htmlmd
 
 ```text
 deploy/
-  compose.yml               # 三个服务：xfetch-social、docs、monitoring
+  compose.yml               # 四个容器：xfetch-social、docs、prometheus、grafana
   xfetch/
     Dockerfile              # xfetch-social 镜像
     entrypoint.sh
   docs/
-    Dockerfile              # MkDocs 构建在线 API 文档 + nginx
-    mkdocs.yml
+    Dockerfile              # OpenAPI + Scalar 静态 API 文档 + nginx
+    index.html
   monitoring/
     prometheus.yml.example  # Prometheus 抓取配置模板
+    grafana.ini.example     # Grafana 管理员配置模板
+    grafana/
+      provisioning/         # 数据源和 dashboard provider
+      dashboards/           # xfetch-social 监控面板 JSON
   config/
     xfetch-social.yaml.example
   scripts/
@@ -503,13 +508,14 @@ proxy:
 
 ## 9. 部署
 
-`deploy/compose.yml` 定义三个 Docker 服务：
+`deploy/compose.yml` 按三个功能模块定义四个容器：
 
-| 服务 | 端口 | 说明 |
+| 容器服务 | 端口 | 说明 |
 |---|---|---|
 | `xfetch-social` | `80:8080` | Go 二进制 + 完整 Chromium + Xvfb + 字体；`shm_size=512m`，`mem_limit=1200m` |
-| `docs` | `8081:80` | MkDocs 构建 `docs/api.md`（在线 API 文档），nginx 提供静态站点 |
-| `monitoring` | `9090:9090` | Prometheus，抓取 `xfetch-social:8080/metrics`，配置 Bearer token |
+| `docs` | `8081:80` | Scalar API Reference 渲染 `docs/openapi.yaml`，nginx 提供静态 API 文档 |
+| `prometheus` | 仅内部 `prometheus:9090` | 抓取 `xfetch-social:8080/metrics`，配置 Bearer token |
+| `grafana` | `3000:3000` | 预置 Prometheus 数据源和 `xfetch-social 监控` 面板，管理员配置来自 `grafana.ini` |
 
 启动入口：
 
@@ -523,13 +529,16 @@ tini -> xvfb-run -> /app/xfetch-social -config /app/config.yaml
 deploy/config/xfetch-social.yaml -> /app/config.yaml:ro
 ```
 
-监控抓取配置：
+监控配置：
 
 ```text
 deploy/monitoring/prometheus.yml -> /etc/prometheus/prometheus.yml:ro
+deploy/monitoring/grafana.ini -> /etc/grafana/grafana.ini:ro
+deploy/monitoring/grafana/provisioning -> /etc/grafana/provisioning:ro
+deploy/monitoring/grafana/dashboards -> /etc/grafana/dashboards:ro
 ```
 
-Prometheus 的 `authorization.credentials` 需要和 `xfetch-social.yaml` 的 `token` 保持一致；数据保存在 `prometheus-data` volume 中。
+Prometheus 的 `authorization.credentials` 需要和 `xfetch-social.yaml` 的 `token` 保持一致；Prometheus 数据保存在 `prometheus-data` volume，Grafana 数据保存在 `grafana-data` volume。
 
 ## 10. 日志与监控
 
@@ -543,7 +552,8 @@ Prometheus 的 `authorization.credentials` 需要和 `xfetch-social.yaml` 的 `t
 
 - `GET /metrics`：Prometheus 指标，适合看聚合趋势和告警；
 - `GET /status`：当前处理中的任务明细和并发/session 状态，适合排查“现在在抓什么”；
-- 两个接口都需要 Bearer token；明细列表不放进 Prometheus label，避免高基数。
+- 两个接口都需要 Bearer token；明细列表不放进 Prometheus label，避免高基数；
+- Grafana 面板预置在 `deploy/monitoring/grafana/dashboards/xfetch-social.json`，展示处理中请求、并发/session、请求速率、成功/错误、P95 耗时和错误码分布。
 
 ## 11. 安全与边界
 
@@ -623,5 +633,5 @@ python3 e2e/search_smoke.py \
 1. 使用 `go-rod/rod`，直接通过 CDP 控制完整 Chromium。
 2. 旧 Python 实现已下线并从仓库移除；如已部署旧镜像，观察期内仍可通过旧镜像 tag 回滚。
 3. E2E 测试单独放在 `e2e/` 目录，使用 Python 3 标准库脚本，不进入默认 `go test ./...`。
-4. 部署使用 `deploy/compose.yml` 的三个服务：`xfetch-social`、`docs`、`monitoring`。
-5. 文档分层：`README.md` 面向使用者，`docs/api.md` 面向使用者并由 docs 服务发布，`docs/dev/` 面向开发者。
+4. 部署使用 `deploy/compose.yml` 的三个功能模块：抓取（`xfetch-social`）、文档（`docs`）、监控（`prometheus` + `grafana`）。
+5. 文档分层：`README.md` 面向使用者，`docs/openapi.yaml` + Scalar 在线 API 文档面向使用者，`docs/api.md` 是 Markdown 版 API 说明，`docs/dev/` 面向开发者。

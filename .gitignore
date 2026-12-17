@@ -8,3 +8,4 @@ __pycache__/
 bin/
 deploy/config/xfetch-social.yaml
 deploy/monitoring/prometheus.yml
+deploy/monitoring/grafana.ini

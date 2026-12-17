@@ -21,7 +21,7 @@ services:
     ports:
       - "8081:80"
 
-  monitoring:
+  prometheus:
     image: prom/prometheus:v2.55.1
     restart: unless-stopped
     volumes:
@@ -30,8 +30,20 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    volumes:
+      - ./monitoring/grafana.ini:/etc/grafana/grafana.ini:ro
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
     ports:
-      - "9090:9090"
+      - "3000:3000"
 
 volumes:
   prometheus-data:
+  grafana-data:

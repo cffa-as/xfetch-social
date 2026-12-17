@@ -76,12 +76,13 @@ python3 e2e/search_smoke.py \
 
 参数和用例说明见 [`e2e/README.md`](../../e2e/README.md)。
 
-## 文档服务
+## 文档与监控服务
 
-`deploy/docs/Dockerfile` 用 MkDocs Material 构建在线文档：
-
-- 在线文档服务只提供面向使用者的 API 文档：`docs/api.md` 构建为站点首页
-- README 和 `docs/dev/` 开发文档保留在仓库中，不进入在线文档服务
+- `deploy/docs/Dockerfile` 用 Node 安装固定版本的 `@scalar/api-reference`，nginx 静态提供 Scalar API Reference，数据源是 `docs/openapi.yaml`；
+- 在线 API 文档面向使用者；`README.md` 是使用者入口；`docs/dev/` 是开发者文档，不进入 `docs` 容器；
+- `deploy/monitoring/` 同时维护 Prometheus 抓取模板和 Grafana provisioning / dashboard JSON；
+- 修改接口时同步更新 `docs/openapi.yaml`、`docs/api.md` 和 README；
+- 修改监控指标时同步更新 `docs/api.md` 和 Grafana dashboard。
 
 ## 修改约定
 

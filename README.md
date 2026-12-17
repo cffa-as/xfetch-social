@@ -16,22 +16,25 @@
 
 ## 服务组成
 
-仓库通过 `deploy/compose.yml` 启动三个 Docker 服务：
+仓库按三个功能模块部署：抓取、文档、监控。其中监控模块由 Prometheus（指标后端）和 Grafana（前端面板）组成，共四个容器：
 
-| 服务 | 实现 | 默认地址 | 作用 |
+| 模块 | 容器服务 | 实现 | 默认地址 |
 |---|---|---|---|
-| `xfetch-social` | Go + Chromium + Xvfb | `http://<host>/` | 浏览器抓取 API |
-| `docs` | MkDocs Material + nginx | `http://<host>:8081/` | 在线 API 文档 |
-| `monitoring` | Prometheus | `http://<host>:9090/` | 指标抓取和查询界面 |
+| 抓取 | `xfetch-social` | Go + Chromium + Xvfb | `http://<host>/` |
+| 文档 | `docs` | OpenAPI + Scalar API Reference + nginx | `http://<host>:8081/` |
+| 监控 | `grafana` | Grafana 面板 | `http://<host>:3000/` |
+| 监控 | `prometheus` | Prometheus 指标后端 | 仅 Compose 内部网络 `prometheus:9090` |
 
 ```mermaid
 flowchart LR
     Caller[调用方] -->|POST /v2/scrape| XF[xfetch-social]
     XF --> Chromium[Chromium<br/>incognito context]
     Chromium --> Site[目标站点]
-    Prom[Prometheus] -->|GET /metrics| XF
-    Ops[运维] -->|GET /status| XF
-    Docs[docs] --> Reader[浏览器]
+    Prom[prometheus] -->|GET /metrics| XF
+    Grafana[grafana] --> Prom
+    Ops[运维] -->|:3000| Grafana
+    Ops -->|GET /status| XF
+    Docs[docs<br/>Scalar] --> Reader[浏览器]
 ```
 
 ## 核心能力
@@ -55,24 +58,26 @@ flowchart LR
 # 1. 准备配置文件
 cp deploy/config/xfetch-social.yaml.example deploy/config/xfetch-social.yaml
 cp deploy/monitoring/prometheus.yml.example deploy/monitoring/prometheus.yml
+cp deploy/monitoring/grafana.ini.example deploy/monitoring/grafana.ini
 
-# 2. 编辑两个文件，把 token 改成同一个真实值
-#    deploy/config/xfetch-social.yaml -> token
-#    deploy/monitoring/prometheus.yml -> authorization.credentials
+# 2. 编辑配置
+#    xfetch-social.yaml -> token
+#    prometheus.yml -> authorization.credentials（与 token 一致）
+#    grafana.ini -> admin_password
 
-# 3. 构建并启动三个服务
+# 3. 构建并启动
 docker compose -f deploy/compose.yml up -d --build
 ```
 
 启动后访问：
 
 - API 服务：`http://<host>/`
-- 在线 API 文档：`http://<host>:8081/`
-- Prometheus 查询界面：`http://<host>:9090/`
+- 在线 API 文档（Scalar）：`http://<host>:8081/`
+- 监控面板（Grafana）：`http://<host>:3000/`
 
 > **提示**
 >
-> `deploy/config/xfetch-social.yaml` 和 `deploy/monitoring/prometheus.yml` 已加入 `.gitignore` / `.dockerignore`，真实 token 和代理密码不会提交到仓库，也不会进入镜像构建上下文。
+> `deploy/config/xfetch-social.yaml`、`deploy/monitoring/prometheus.yml`、`deploy/monitoring/grafana.ini` 已加入 `.gitignore` / `.dockerignore`，真实 token、代理密码和管理员密码不会提交到仓库，也不会进入镜像构建上下文。
 
 ### 第一个请求
 
@@ -89,7 +94,7 @@ curl -X POST http://127.0.0.1/v2/scrape \
 
 ## API 摘要
 
-完整字段、动作语义、响应结构和错误码见 [docs/api.md](docs/api.md)；Docker 部署后可在 `http://<host>:8081/` 查看在线文档。
+完整字段、动作语义、响应结构和错误码见 [docs/api.md](docs/api.md) 和 [docs/openapi.yaml](docs/openapi.yaml)；Docker 部署后可在 `http://<host>:8081/` 查看 Scalar 交互式 API 文档。
 
 | 方法 | 路径 | 鉴权 | 用途 |
 |---|---|---|---|
@@ -164,11 +169,12 @@ proxy:
 
 ## 监控
 
-`deploy/compose.yml` 中的 `monitoring` 会带 Bearer token 抓取 `http://xfetch-social:8080/metrics`。
+监控模块由 `prometheus` 和 `grafana` 两个容器组成：
 
-- Prometheus 查询界面：`http://<host>:9090/`
-- 指标接口：`GET /metrics`（需要 token）
-- 当前任务列表：`GET /status`（需要 token）
+- `prometheus` 带 Bearer token 抓取 `http://xfetch-social:8080/metrics`，只在 Compose 内部网络访问；
+- `grafana` 预置 Prometheus 数据源和 `xfetch-social 监控` 面板，登录账号密码来自 `deploy/monitoring/grafana.ini`；
+- 面板包含：处理中请求、并发占用、当前 session、5 分钟错误数、HTTP 请求速率、抓取成功/错误速率、P95 耗时、session/并发趋势、错误码分布；
+- 当前任务明细仍通过 `GET /status` 查看。
 
 ```bash
 TOKEN="<config.token>"
@@ -176,16 +182,16 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1/status
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1/metrics
 ```
 
-`/status` 可以看到当前正在处理的请求（请求 ID、类型、目标 host、耗时）以及 session/并发占用；`/metrics` 适合接 Prometheus 做聚合监控。
+Grafana 地址：`http://<host>:3000/`。面板每 5 秒刷新，Prometheus 每 15 秒抓取一次。
 
 ## 部署文件
 
 ```text
 deploy/
-  compose.yml               # 三个服务：xfetch-social、docs、monitoring
+  compose.yml               # 四个容器：xfetch-social、docs、prometheus、grafana
   xfetch/                   # xfetch-social 镜像和启动脚本
-  docs/                     # MkDocs 构建 + nginx 静态 API 文档
-  monitoring/               # Prometheus 抓取配置模板
+  docs/                     # Scalar 静态 API 文档前端
+  monitoring/               # Prometheus 配置、Grafana provisioning 和 dashboard
   config/                   # xfetch-social YAML 模板
   scripts/                  # 健康检查脚本
 ```
@@ -193,14 +199,16 @@ deploy/
 | 服务 | 端口映射 | 关键配置 |
 |---|---|---|
 | `xfetch-social` | `80:8080` | 挂载 `deploy/config/xfetch-social.yaml` 到 `/app/config.yaml`；`shm_size=512m`、`mem_limit=1200m` |
-| `docs` | `8081:80` | 构建在线 API 文档 |
-| `monitoring` | `9090:9090` | 挂载 `deploy/monitoring/prometheus.yml`；数据保存在 `prometheus-data` volume |
+| `docs` | `8081:80` | 构建 Scalar API Reference，渲染 `docs/openapi.yaml` |
+| `prometheus` | 不对外暴露 | 挂载 `deploy/monitoring/prometheus.yml`；数据保存在 `prometheus-data` volume |
+| `grafana` | `3000:3000` | 挂载 `deploy/monitoring/grafana.ini`、数据源/面板 provisioning 和 dashboard；数据保存在 `grafana-data` volume |
 
 ## 文档导航
 
 | 文档 | 面向 | 内容 |
 |---|---|---|
-| [docs/api.md](docs/api.md) | 使用者 | 完整 API 参考：请求、响应、动作、session、错误码、监控接口 |
+| [docs/openapi.yaml](docs/openapi.yaml) | 使用者 | OpenAPI 3.1 契约，在线 API 文档的数据源 |
+| [docs/api.md](docs/api.md) | 使用者 | Markdown 版 API 参考：请求、响应、动作、session、错误码、监控接口 |
 | [docs/dev/architecture.md](docs/dev/architecture.md) | 开发者 | 架构设计、运行模型、内部流程、部署与回滚 |
 | [docs/dev/development.md](docs/dev/development.md) | 开发者 | 本地开发、单元测试、E2E 测试 |
 | [e2e/README.md](e2e/README.md) | 开发者 | B 站/微博搜索 E2E 烟测 |

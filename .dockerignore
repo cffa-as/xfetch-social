@@ -10,3 +10,4 @@ __pycache__/
 testdata/
 e2e/
 deploy/monitoring/prometheus.yml
+deploy/monitoring/grafana.ini
