@@ -167,23 +167,40 @@ make build
 
 ```text
 deploy/
-  docker/Dockerfile
-  docker/docker-compose.yml
-  docker/entrypoint.sh
-  config/xfetch-social.yaml.example
-  scripts/healthcheck.sh
+  docker/
+    Dockerfile              # xfetch-social 镜像
+    docker-compose.yml      # 三个服务：xfetch-social、docs、monitoring
+    entrypoint.sh
+  docs/
+    Dockerfile              # MkDocs 构建 + nginx 静态文档
+    mkdocs.yml
+  monitoring/
+    prometheus.yml.example  # Prometheus 抓取配置模板
+  config/
+    xfetch-social.yaml.example
+  scripts/
+    healthcheck.sh
 ```
+
+compose 包含三个服务：
+
+| 服务 | 默认访问地址 | 说明 |
+|---|---|---|
+| `xfetch-social` | `http://<host>/` | 抓取服务，容器内监听 `8080`，宿主映射 `80` |
+| `docs` | `http://<host>:8081/` | 用 MkDocs 构建的 README + 架构文档 |
+| `monitoring` | `http://<host>:9090/` | Prometheus，抓取 `xfetch-social:8080/metrics` 并提供查询界面 |
 
 构建并启动：
 
 ```bash
 cp deploy/config/xfetch-social.yaml.example deploy/config/xfetch-social.yaml
-# 编辑 deploy/config/xfetch-social.yaml，设置真实 token
+cp deploy/monitoring/prometheus.yml.example deploy/monitoring/prometheus.yml
+# 编辑两个文件，把 token 改成同一个真实值
 
 docker compose -f deploy/docker/docker-compose.yml up -d --build
 ```
 
-容器内会启动 Xvfb 和完整 Chromium；默认端口 80，`shm_size=512m`，`mem_limit=1200m`。
+`xfetch-social` 容器内会启动 Xvfb 和完整 Chromium；宿主端口 80，`shm_size=512m`，`mem_limit=1200m`。Prometheus 数据保存在 `prometheus-data` volume 中；它的查询界面可用于查看 `xfetch_inflight_requests` 等指标，当前任务明细仍通过 `/status` 接口查看。
 
 ## 回滚说明
 

@@ -7,6 +7,6 @@ __pycache__/
 *.pyc
 .venv/
 .browsers/
-docs/
 testdata/
 e2e/
+deploy/monitoring/prometheus.yml

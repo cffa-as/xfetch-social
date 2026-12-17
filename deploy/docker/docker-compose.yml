@@ -11,3 +11,27 @@ services:
       - "80:8080"
     shm_size: "512m"
     mem_limit: 1200m
+
+  docs:
+    build:
+      context: ../..
+      dockerfile: deploy/docs/Dockerfile
+    image: xfetch-social-docs:local
+    restart: unless-stopped
+    ports:
+      - "8081:80"
+
+  monitoring:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    volumes:
+      - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    ports:
+      - "9090:9090"
+
+volumes:
+  prometheus-data:

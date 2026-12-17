@@ -117,9 +117,14 @@ xfetch-social/
 ```text
 deploy/
   docker/
-    Dockerfile
-    docker-compose.yml
+    Dockerfile              # xfetch-social 镜像
+    docker-compose.yml      # 三个服务：xfetch-social、docs、monitoring
     entrypoint.sh
+  docs/
+    Dockerfile              # MkDocs 构建 + nginx 静态文档
+    mkdocs.yml
+  monitoring/
+    prometheus.yml.example  # Prometheus 抓取配置模板
   config/
     xfetch-social.yaml.example
   scripts/
@@ -128,7 +133,7 @@ deploy/
 
 部署目录负责：
 
-- Docker 镜像和 compose；
+- 三个 Docker 服务的镜像、compose 和配置：`xfetch-social`（抓取）、`docs`（文档）、`monitoring`（Prometheus）；
 - `xvfb-run` 启动参数；
 - 容器内路径、Chromium 路径、配置挂载、内存限制等部署配置；
 - 配置模板和真实配置文件的注入方式；
@@ -509,8 +514,10 @@ compose 配置包含：
 - 挂载 `deploy/config/xfetch-social.yaml:/app/config.yaml:ro`
 - `restart: unless-stopped`
 - Docker HEALTHCHECK 调用容器内 `127.0.0.1:8080/healthz`
+- `docs`：MkDocs 构建 README 和架构文档，nginx 暴露 `8081:80`
+- `monitoring`：Prometheus 单容器，挂载 `deploy/monitoring/prometheus.yml`，带 Bearer token 抓取 `xfetch-social:8080/metrics`，暴露 `9090:9090`
 
-应用仓构建 `xfetch-social` 二进制，镜像 tag 对应应用版本；真实配置文件不提交到仓库。
+应用仓构建 `xfetch-social` 二进制，镜像 tag 对应应用版本；真实配置文件不提交到仓库，`prometheus.yml` 中的 token 与 `xfetch-social.yaml` 保持一致。
 
 ## 11. 测试计划
 

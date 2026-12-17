@@ -1,0 +1,13 @@
+site_name: xfetch-social
+theme:
+  name: material
+  language: zh
+nav:
+  - 首页: index.md
+  - 架构设计: architecture.md
+markdown_extensions:
+  - admonition
+  - tables
+  - fenced_code
+  - toc:
+      permalink: true
