@@ -184,6 +184,7 @@ Content-Type: application/json
 {
   "url": "https://www.xiaohongshu.com/search_result?keyword=AI%E5%AE%A2%E6%9C%8D",
   "format": "html",
+  "user_agent": "Mozilla/5.0 ... MicroMessenger/...",
   "cookie": "a1=...; web_session=...",
   "headers": {
     "If-None-Match": "..."
@@ -204,6 +205,7 @@ Content-Type: application/json
 - `url` 与 `session_id` 互斥；
 - `close_session` 必须带 `session_id`，不能和 `actions`、`keep_session` 同时使用；
 - `url` 只允许 `http` / `https`；
+- `user_agent` 可选；不传时使用 `XFECTH_USER_AGENT`，传入时只影响当前 context（微信文章页可传移动端微信 UA）；
 - `headers` 只允许 `If-None-Match`、`If-Modified-Since`；
 - `actions` 只允许白名单动作：`click`、`scroll`、`fill_page`、`enter`、`wait`；
 - `timeout_ms` 是**整个请求的总超时预算**，从请求开始计时，导航、Action、读取 HTML 都共享剩余时间。
@@ -264,6 +266,7 @@ Content-Type: application/json
 | `rate_limited` | 429 | 目标站点限流 |
 | `session_not_found` | 404 | session 已过期或不存在 |
 | `too_many_sessions` | 503 | 会话数已满且没有可淘汰的空闲会话 |
+| `response_too_large` | 413 | 页面 HTML 超过 `XFECTH_MAX_HTML_BYTES` 限制 |
 | `retryable` | 502/504 | 网络超时、目标 5xx、导航失败 |
 | `internal_error` | 500 | 服务内部错误 |
 
@@ -318,7 +321,30 @@ sequenceDiagram
 - 明确使用 domain cookie 或 host-only cookie 的策略，默认按父域注入以适配 `xiaohongshu.com` 的跨子域登录态。
 - Cookie 只在目标请求的浏览器 context 内存在，不落盘、不打印日志。
 
-### 6.3 Action 映射与语义
+### 6.3 导航与响应追踪
+
+- 导航：`page.goto` 等待 `domcontentloaded`，受剩余总超时约束；随后尝试等待 `load`，最多 `min(剩余时间, 10s)`，等待失败不直接报错。
+- 响应追踪：监听 CDP 的 document 响应事件，并且只取**主 frame**，避免 iframe 的响应覆盖 `status` / `final_url` / `headers`。
+- Action 触发页面跳转后，用最新主 frame 的响应更新 `status`、`final_url`、`headers`。
+- 304：返回 `not_modified=true`，不返回 HTML/Markdown。
+- 每次抓取结束前读取主 frame 的 `documentElement.outerHTML`；读取失败短暂重试，最后回退到页面 HTML。
+
+### 6.4 页面内容与格式
+
+- `format=html` 返回主 frame 当前 DOM 的序列化 HTML；
+- `format=markdown` 用固定 HTML→Markdown 库转换，保持链接、图片和代码块；
+- 页面 HTML 超过 `XFECTH_MAX_HTML_BYTES` 时返回 `413 response_too_large`，避免把服务内存打满；
+- 对 JSON API 场景，HTML 可能是 Chromium 的 `<pre>` 包装；当前版本不新增 raw 格式，调用方按 HTML 解析，后续如有需要再加 `format=raw/text`。
+
+### 6.5 页面边界行为
+
+- 只提取主 frame，不自动合并 iframe 内容；
+- 页面弹窗/新 Tab 默认不切换，避免 `page.content()` 读到错误页面；
+- `beforeunload` 弹窗自动接受，防止跳转卡死；
+- 页面下载默认取消，不落盘；
+- 超时或取消时关闭本请求创建的 page/context。
+
+### 6.6 Action 映射与语义
 
 | Action | Go/rod 实现 |
 |---|---|
@@ -331,7 +357,7 @@ sequenceDiagram
 
 每个 Action 执行完成后固定等待 200ms，保持与当前 Python 版一致。
 
-### 6.4 风控页识别
+### 6.7 风控页识别
 
 保留当前 Python 版的判断维度：
 
@@ -355,18 +381,16 @@ sequenceDiagram
 | `XFECTH_TIMEZONE` | `Asia/Shanghai` | 浏览器时区 |
 | `XFECTH_BIND_ADDR` | `:80` | HTTP 监听地址 |
 | `XFECTH_ALLOW_PRIVATE_NET` | `0` | 是否允许访问私有/环回/metadata 地址 |
+| `XFECTH_MAX_HTML_BYTES` | `20971520` | 单页 HTML 最大字节数，默认 20MiB |
 
 环境变量名继续保留 `XFECTH_` 前缀，兼容现有 systemd `.env`。
 
 ## 8. 安全与边界
 
-- `/v2/scrape` 必须校验 Bearer token，使用常量时间比较。
-- 不记录 token、Cookie、页面敏感内容；日志只记录 request id、状态、耗时、错误码。
-- 限制请求体大小（建议 1MB），避免异常大 JSON。
-- Action 只支持白名单，不执行任意 JS。
-- SSRF 默认拒绝 loopback、private、link-local、云 metadata 地址；重定向后重新校验目标 host；仅 `XFECTH_ALLOW_PRIVATE_NET=1` 时放行。
-- 不保存用户 Cookie 到磁盘；session 只存在进程内存。
-- 并发已满时立即返回 `503 retryable`，不无限排队。
+- `/v2/scrape` 校验 Bearer token（常量时间比较），请求体限制 1MB；
+- 不打印 token、Cookie、HTML 正文；
+- 默认拒绝 loopback/private/link-local/metadata 地址，重定向后再次校验；
+- Action 只支持白名单，不执行任意 JS。安全细节不在本文展开。
 
 ## 9. 日志与可观测性
 
@@ -422,13 +446,18 @@ systemd
 - 超时预算覆盖导航 + actions + HTML 读取；
 - 风控页返回 `403 blocked`。
 
-### 回归样本
+### 功能验收样本
 
-- 小红书搜索页 + 用户 Tab；
-- 小红书主页；
-- B 站用户页/接口；
-- 微信文章页（完整 `chksm` URL + 合适 UA）；
-- 微信 `getverifyinfo` 仍应返回“需要微信客户端”，不能误判为成功；
+| 场景 | 输入 | 期望 |
+|---|---|---|
+| 小红书用户搜索 | 搜索页 URL + 企业 Cookie + click `#user` + wait `.user-list-item` | 返回 30 条账号卡片 HTML，含昵称、用户 ID、行业标签、企业认证图标 |
+| 小红书账号主页 | 主页 URL + Cookie | 返回 `basicInfo`、`desc`、`verifyInfo` 等 SSR 数据 |
+| B 站账号资料 | B 站用户页或公开 card 接口 | 能拿到昵称、`official_verify.desc` |
+| 微信文章页 | 完整 `sn/chksm` URL + 微信移动端 UA | 返回真实文章 HTML，含标题、公众号昵称、`__biz` |
+| 微信认证页 | `getverifyinfo` URL | 仍返回“请在微信客户端打开”，不误判为成功 |
+| Session 复用 | 先 `keep_session=true`，再带 `session_id` 执行 click | 第二次请求复用同一页面/Cookie 状态 |
+| 失败场景 | 风控页、404、429、超时 | 返回对应错误码且不留下 session/浏览器资源 |
+
 - Python 版与 Go 版同请求对比 `final_url`、`html`、`status`、错误码。
 
 ## 12. 迁移与回滚
@@ -444,5 +473,6 @@ systemd
 
 1. 选 `go-rod/rod` 是否认可？还是更偏向 `chromedp`？
 2. Session 达到 `MAX_SESSIONS` 且无 idle 可淘汰时返回 `too_many_sessions`，是否接受？
-3. 是否需要第一版就支持请求级 `user_agent`（用于微信公众号移动端页面）？
-4. 是否保留 Python 版一个发布周期作为回滚？我建议保留。
+3. 是否需要在第一版就支持 `format=raw/text`（用于 B 站公开 JSON 接口这类页面）？
+4. 微信文章页需要移动端微信 UA：请求级 `user_agent` 是否够用，还是需要按站点维护 profile 配置？
+5. 是否保留 Python 版一个发布周期作为回滚？我建议保留。
