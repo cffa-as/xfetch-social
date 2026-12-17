@@ -1,11 +1,10 @@
 FROM golang:1.23-bookworm AS build
 
 WORKDIR /src
-COPY go.mod go.sum* ./
+COPY go.mod ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-    go build -trimpath -ldflags="-s -w" -o /out/xfetch-social ./cmd/xfetch-social
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/xfetch-social ./cmd/xfetch-social
 
 FROM debian:bookworm-slim
 
