@@ -52,7 +52,7 @@ Content-Type: application/json
 | `close_session` | bool | 否 | `false` | 关闭 session，必须带 `session_id`，不能与 `actions`、`keep_session` 同时使用 |
 | `timeout_ms` | int | 否 | `60000` | 整个请求的总超时预算，范围 `1000`–`300000` |
 | `wait_ms` | int | 否 | `0` | 导航和页面动作完成后、读取内容前额外等待的毫秒数，范围 `0`–`30000`，计入 `timeout_ms` 总预算 |
-| `render_js` | bool | 否 | `true` | 是否使用浏览器执行 JavaScript；设为 `false` 时直接通过 HTTP 获取原始 HTML，不启动 Chromium，且不能搭配 `actions`、`wait_ms`、`keep_session`、`session_id`、`close_session` |
+| `mode` | string | 否 | `auto` | 取页模式：`auto`、`browser`、`http`。`auto` 先尝试 HTTP，失败或空壳时升级浏览器；`http` 不启动 Chromium，且不能搭配 `actions`、`wait_ms`、`keep_session`、`session_id`、`close_session` |
 
 `url` 和 `session_id` 至少提供一个。
 
@@ -160,7 +160,8 @@ curl -X POST http://127.0.0.1/v1/scrape \
   "html": null,
   "markdown": null,
   "not_modified": true,
-  "session_id": null
+  "session_id": null,
+  "used_mode": "browser"
 }
 ```
 
@@ -179,7 +180,8 @@ curl -X POST http://127.0.0.1/v1/scrape \
   "html": "<html>...</html>",
   "markdown": null,
   "not_modified": false,
-  "session_id": null
+  "session_id": null,
+  "used_mode": "browser"
 }
 ```
 
@@ -193,7 +195,8 @@ curl -X POST http://127.0.0.1/v1/scrape \
 | `markdown` | `format=markdown` 时的 Markdown；否则为 `null` |
 | `not_modified` | 条件请求命中 304 时为 `true` |
 | `session_id` | 保留或复用时返回 session ID，否则为 `null` |
-| `warnings` | 可选，非致命提示数组；`low_visible_content` 表示渲染后可见文本过少，页面可能是空壳；没有提示时不返回 |
+| `warnings` | 可选，非致命提示数组；`low_visible_content` 表示页面可见文本过少，可能是空壳；没有提示时不返回 |
+| `used_mode` | 实际执行的取页模式：`http` 或 `browser`；`mode=auto` 时用于判断是否发生浏览器升级 |
 
 `close_session=true` 的响应：
 
@@ -241,17 +244,16 @@ curl -X POST http://127.0.0.1/v1/scrape \
 | `rate_limited` | 429 | 是 | 目标站点限流 |
 | `session_not_found` | 404 | 否 | session 不存在或已过期 |
 | `retryable` | 502/504 | 是 | 网络超时、导航失败、目标 5xx、并发等待超时 |
-| `too_large` | 413 | 否 | HTTP 模式响应体超过 10MB 上限 |
+| `too_large` | 413 | 否 | HTTP 取页响应体超过 10MB 上限 |
 | `internal_error` | 500 | 否 | 服务内部错误 |
 
 ### 行为说明
 
 - **超时**：`timeout_ms` 是整个请求的总预算，导航、动作、`wait_ms` 和读取 HTML 共享剩余时间。
 - **渲染等待**：`wait_ms` 在导航和 `actions` 完成后、读取页面内容前额外等待，适合 JS 后渲染页面。
-- **HTTP 模式**：`render_js=false` 时不启动浏览器，通过 HTTP 直接获取服务端返回的原始 HTML，适合 SSR 页面和静态页面；会校验初始地址和重定向目标，响应体上限 10MB。该模式不执行 JS，也不支持页面动作和 session。
-- **Cookie**：浏览器模式按可注册父域注入；`render_js=false` 时直接作为 `Cookie` 请求头发送。
-- **空内容提示**：渲染后可见文本少于 100 个非空白字符时，响应会带 `warnings: ["low_visible_content"]`，仍返回成功，由调用方决定是否重试或忽略。
-- **Cookie**：域名按可注册父域注入（例如 `www.xiaohongshu.com` 注入到 `.xiaohongshu.com`）；IP 和 `localhost` 按 URL 注入。
+- **取页模式**：`mode=auto`（默认）时，未使用 `actions`/`wait_ms`/session 的请求先用 HTTP GET 拉取原始 HTML；若 HTTP 成功返回非空壳页面则直接返回，若页面为空壳（可见文本少于 100 个非空白字符）、被风控拦截或网络层失败且仍有剩余超时，则自动升级为浏览器渲染。`404`/`410`、`429`、目标 `5xx`、响应过大、超时和非法重定向不会升级。显式 `mode=browser` 始终使用 Chromium；显式 `mode=http` 只走 HTTP，适合 SSR 页面和静态页面，会校验初始地址和重定向目标，响应体上限 10MB，不支持页面动作和 session。
+- **Cookie**：浏览器模式按可注册父域注入（例如 `www.xiaohongshu.com` 注入到 `.xiaohongshu.com`，IP 和 `localhost` 按 URL 注入）；HTTP 模式直接作为 `Cookie` 请求头发送。
+- **空内容提示**：浏览器模式渲染后可见文本或 HTTP 模式静态 HTML 可见文本少于 100 个非空白字符时，响应会带 `warnings: ["low_visible_content"]`，仍返回成功，由调用方决定是否重试或忽略。
 - **风控识别**：检查 401/403、登录/验证码 host，以及页面正文中的通用验证码/安全验证/访问频繁等文案；会忽略 `<script>` 和 `<style>`，避免正常页面误报。
 - **地址限制**：拒绝 `localhost`、私网、回环、链路本地和 metadata 等目标地址。
 - **页面范围**：只读取主 frame，不合并 iframe；新 Tab/弹窗不自动切换；`beforeunload` / alert 自动接受。

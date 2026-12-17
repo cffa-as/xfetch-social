@@ -17,6 +17,10 @@ const (
 	minTimeoutMs     = 1000
 	maxTimeoutMs     = 300000
 	maxWaitMs        = 30000
+
+	modeAuto    = "auto"
+	modeBrowser = "browser"
+	modeHTTP    = "http"
 )
 
 // Request is the JSON request body for POST /v1/scrape.
@@ -31,11 +35,11 @@ type Request struct {
 	CloseSession bool              `json:"close_session,omitempty"`
 	TimeoutMs    *int              `json:"timeout_ms,omitempty"`
 	WaitMs       int               `json:"wait_ms,omitempty"`
-	RenderJS     *bool             `json:"render_js,omitempty"`
+	Mode         string            `json:"mode,omitempty"`
 }
 
-func (r *Request) renderJS() bool {
-	return r.RenderJS == nil || *r.RenderJS
+func (r *Request) needsBrowser() bool {
+	return r.WaitMs > 0 || len(r.Actions) > 0 || r.KeepSession || r.SessionID != "" || r.CloseSession
 }
 
 func (r *Request) timeoutMs() int {
@@ -57,6 +61,14 @@ func (r *Request) Validate(ctx context.Context) *APIError {
 	if r.Format != "html" && r.Format != "markdown" {
 		return badParams("format must be html or markdown")
 	}
+	if r.Mode == "" {
+		r.Mode = modeAuto
+	}
+	switch r.Mode {
+	case modeAuto, modeBrowser, modeHTTP:
+	default:
+		return badParams("mode must be auto, browser or http")
+	}
 	if r.TimeoutMs != nil {
 		ms := *r.TimeoutMs
 		if ms < minTimeoutMs || ms > maxTimeoutMs {
@@ -66,15 +78,15 @@ func (r *Request) Validate(ctx context.Context) *APIError {
 	if r.WaitMs < 0 || r.WaitMs > maxWaitMs {
 		return badParams(fmt.Sprintf("wait_ms must be between 0 and %d", maxWaitMs))
 	}
-	if !r.renderJS() {
+	if r.Mode == modeHTTP {
 		if r.WaitMs > 0 {
-			return badParams("wait_ms requires render_js=true")
+			return badParams("wait_ms requires browser rendering")
 		}
 		if len(r.Actions) > 0 {
-			return badParams("actions require render_js=true")
+			return badParams("actions require browser rendering")
 		}
 		if r.KeepSession || r.SessionID != "" || r.CloseSession {
-			return badParams("sessions require render_js=true")
+			return badParams("sessions require browser rendering")
 		}
 	}
 	headers := make(map[string]string, len(r.Headers))

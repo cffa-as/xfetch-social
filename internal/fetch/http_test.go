@@ -45,11 +45,10 @@ func TestFetchHTTPModeSuccess(t *testing.T) {
 		}), nil
 	})
 	got, apiErr := svc.fetchHTTP(context.Background(), Request{
-		URL:      "https://example.com/page",
-		Format:   "html",
-		Cookie:   "a=1; b=2",
-		Headers:  map[string]string{"If-None-Match": `"v1"`},
-		RenderJS: boolPtr(false),
+		URL:     "https://example.com/page",
+		Format:  "html",
+		Cookie:  "a=1; b=2",
+		Headers: map[string]string{"If-None-Match": `"v1"`},
 	})
 	if apiErr != nil {
 		t.Fatal(apiErr)
@@ -70,7 +69,7 @@ func TestFetchHTTPModeMarkdownAndNotModified(t *testing.T) {
 	svc := newHTTPTestService(func(r *http.Request) (*http.Response, error) {
 		return response(200, "<html><body><h1>Hello</h1></body></html>", nil), nil
 	})
-	got, apiErr := svc.fetchHTTP(context.Background(), Request{URL: "https://example.com", Format: "markdown", RenderJS: boolPtr(false)})
+	got, apiErr := svc.fetchHTTP(context.Background(), Request{URL: "https://example.com", Format: "markdown"})
 	if apiErr != nil {
 		t.Fatal(apiErr)
 	}
@@ -82,7 +81,7 @@ func TestFetchHTTPModeMarkdownAndNotModified(t *testing.T) {
 	svc = newHTTPTestService(func(r *http.Request) (*http.Response, error) {
 		return response(304, "", map[string]string{"ETag": `"v1"`}), nil
 	})
-	got, apiErr = svc.fetchHTTP(context.Background(), Request{URL: "https://example.com", Format: "html", RenderJS: boolPtr(false)})
+	got, apiErr = svc.fetchHTTP(context.Background(), Request{URL: "https://example.com", Format: "html"})
 	if apiErr != nil {
 		t.Fatal(apiErr)
 	}
@@ -98,7 +97,7 @@ func TestFetchHTTPModeBlocksRedirectToPrivate(t *testing.T) {
 		h.Set("Location", "http://127.0.0.1/secret")
 		return &http.Response{StatusCode: http.StatusFound, Header: h, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})
-	_, apiErr := svc.fetchHTTP(context.Background(), Request{URL: "https://example.com", Format: "html", RenderJS: boolPtr(false)})
+	_, apiErr := svc.fetchHTTP(context.Background(), Request{URL: "https://example.com", Format: "html"})
 	if apiErr == nil || apiErr.Code != "bad_params" {
 		t.Fatalf("expected bad_params for private redirect, got %+v", apiErr)
 	}
@@ -108,7 +107,7 @@ func TestFetchHTTPModeRejectsOversizedBody(t *testing.T) {
 	svc := newHTTPTestService(func(r *http.Request) (*http.Response, error) {
 		return response(200, strings.Repeat("a", maxHTTPResponseBytes+1), nil), nil
 	})
-	_, apiErr := svc.fetchHTTP(context.Background(), Request{URL: "https://example.com", Format: "html", RenderJS: boolPtr(false)})
+	_, apiErr := svc.fetchHTTP(context.Background(), Request{URL: "https://example.com", Format: "html"})
 	if apiErr == nil || apiErr.Code != "too_large" || apiErr.HTTPStatus != http.StatusRequestEntityTooLarge {
 		t.Fatalf("expected too_large, got %+v", apiErr)
 	}

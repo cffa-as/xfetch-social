@@ -10,7 +10,6 @@ import (
 
 func strPtr(s string) *string { return &s }
 func intPtr(n int) *int       { return &n }
-func boolPtr(b bool) *bool    { return &b }
 
 func TestValidateRequest(t *testing.T) {
 	base := func() Request { return Request{URL: "https://example.com/page"} }
@@ -20,7 +19,7 @@ func TestValidateRequest(t *testing.T) {
 		if apiErr := r.Validate(context.Background()); apiErr != nil {
 			t.Fatal(apiErr)
 		}
-		if r.Format != "markdown" || r.timeoutMs() != 60000 {
+		if r.Format != "markdown" || r.timeoutMs() != 60000 || r.Mode != modeAuto {
 			t.Fatalf("unexpected defaults: %+v", r)
 		}
 	})
@@ -45,10 +44,11 @@ func TestValidateRequest(t *testing.T) {
 		{"timeout too large", Request{URL: "https://example.com", TimeoutMs: intPtr(300001)}},
 		{"wait_ms negative", Request{URL: "https://example.com", WaitMs: -1}},
 		{"wait_ms too large", Request{URL: "https://example.com", WaitMs: 30001}},
-		{"http mode with wait_ms", Request{URL: "https://example.com", RenderJS: boolPtr(false), WaitMs: 1000}},
-		{"http mode with actions", Request{URL: "https://example.com", RenderJS: boolPtr(false), Actions: []action.Action{{Type: "enter"}}}},
-		{"http mode with keep_session", Request{URL: "https://example.com", RenderJS: boolPtr(false), KeepSession: true}},
-		{"http mode with session", Request{SessionID: "sess_x", RenderJS: boolPtr(false)}},
+		{"bad mode", Request{URL: "https://example.com", Mode: "js"}},
+		{"http mode with wait_ms", Request{URL: "https://example.com", Mode: modeHTTP, WaitMs: 1000}},
+		{"http mode with actions", Request{URL: "https://example.com", Mode: modeHTTP, Actions: []action.Action{{Type: "enter"}}}},
+		{"http mode with keep_session", Request{URL: "https://example.com", Mode: modeHTTP, KeepSession: true}},
+		{"http mode with session", Request{SessionID: "sess_x", Mode: modeHTTP}},
 		{"bad action", Request{URL: "https://example.com", Actions: []action.Action{{Type: "click"}}}},
 	}
 	for _, tc := range bad {
@@ -128,21 +128,31 @@ func TestContentWarning(t *testing.T) {
 	}
 }
 
-func TestValidateAllowsHTTPMode(t *testing.T) {
+func TestValidateAllowsModes(t *testing.T) {
 	r := Request{
-		URL:      "https://example.com/page",
-		Format:   "html",
-		Cookie:   "a=1",
-		RenderJS: boolPtr(false),
+		URL:    "https://example.com/page",
+		Format: "html",
+		Cookie: "a=1",
+		Mode:   modeHTTP,
 	}
 	if apiErr := r.Validate(context.Background()); apiErr != nil {
 		t.Fatal(apiErr)
 	}
-	if r.renderJS() {
-		t.Fatal("expected render_js=false")
+	if r.Mode != modeHTTP || r.needsBrowser() {
+		t.Fatalf("unexpected http request: %+v", r)
 	}
 	defaultReq := Request{URL: "https://example.com/page"}
-	if !defaultReq.renderJS() {
-		t.Fatal("expected render_js default true")
+	if apiErr := defaultReq.Validate(context.Background()); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if defaultReq.Mode != modeAuto || defaultReq.needsBrowser() {
+		t.Fatalf("unexpected default request: %+v", defaultReq)
+	}
+	autoBrowser := Request{URL: "https://example.com/page", Mode: modeAuto, WaitMs: 100}
+	if apiErr := autoBrowser.Validate(context.Background()); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if !autoBrowser.needsBrowser() {
+		t.Fatal("wait_ms should force browser in auto mode")
 	}
 }

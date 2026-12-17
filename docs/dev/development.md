@@ -63,15 +63,16 @@ make build    # 生成 bin/xfetch-social
 - 超时预算覆盖导航 + actions + HTML 读取；
 - 风控页返回 `403 blocked`。
 
-## E2E 搜索烟测
+## E2E 烟测
 
 E2E 依赖真实网络和站点 Cookie，独立放在 `e2e/`，不会进入默认 `go test ./...`：
 
 ```bash
-python3 e2e/search_smoke.py \
+python3 e2e/smoke.py \
   --base-url http://127.0.0.1 \
   --config deploy/config/xfetch-social.yaml \
-  --weibo-cookie-file /path/to/weibo_cookie.txt
+  --weibo-cookie-file /path/to/weibo_cookie.txt \
+  --xiaohongshu-cookie-file /path/to/xiaohongshu_cookie.txt
 ```
 
 参数和用例说明见 [`e2e/README.md`](../../e2e/README.md)。

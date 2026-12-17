@@ -11,6 +11,9 @@ type ScrapeResponse struct {
 	NotModified bool              `json:"not_modified"`
 	SessionID   *string           `json:"session_id"`
 	Warnings    []string          `json:"warnings,omitempty"`
+	UsedMode    string            `json:"used_mode,omitempty"`
+
+	shellLike bool
 }
 
 // CloseResponse is returned when close_session is requested.

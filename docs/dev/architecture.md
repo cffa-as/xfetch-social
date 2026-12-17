@@ -194,7 +194,7 @@ deploy/
 - 配置 `proxy.server` 后，Chromium 启动时传入 `--proxy-server`；
 - 配置 `proxy.bypass` 时传入 `--proxy-bypass-list`；
 - 配置 `proxy.username` / `proxy.password` 时，通过 CDP Fetch 鉴权事件响应代理 407；
-- `/v1/scrape` 的条件请求 HTTP 回退和 `render_js=false` 的 HTTP 模式也复用同一代理配置；
+- `/v1/scrape` 的条件请求 HTTP 回退和 `mode=http`/`auto` 的 HTTP 取页也复用同一代理配置；
 - 代理密码不进入日志和状态接口。
 
 ### 5.3 并发与会话
@@ -260,7 +260,7 @@ Authorization: Bearer <config.token>
   "close_session": false,
   "timeout_ms": 60000,
   "wait_ms": 0,
-  "render_js": true
+  "mode": "auto"
 }
 ```
 
@@ -273,7 +273,7 @@ Authorization: Bearer <config.token>
 - `actions` 只允许白名单动作：`click`、`scroll`、`fill_page`、`enter`、`wait`；
 - `timeout_ms` 是**整个请求的总超时预算**，导航、Action、`wait_ms`、读取 HTML 共享剩余时间；
 - `wait_ms` 在导航和 Action 完成后、读取 HTML 前额外等待，范围 `0`–`30000`；
-- `render_js=false` 时不启动 Chromium，直接 HTTP GET 获取原始 HTML；与 `actions`、`wait_ms`、`keep_session`、`session_id`、`close_session` 互斥，响应体上限 10MB，重定向目标同样做私网地址校验。
+- `mode=auto`（默认）时先 HTTP GET，遇到空壳页面（可见文本少于 100 个非空白字符）、风控拦截或网络层失败且超时预算尚余时升级浏览器；`mode=http` 时不启动 Chromium，直接 HTTP GET 获取原始 HTML；与 `actions`、`wait_ms`、`keep_session`、`session_id`、`close_session` 互斥，响应体上限 10MB，重定向目标同样做私网地址校验。
 
 成功响应：
 
@@ -291,7 +291,8 @@ Authorization: Bearer <config.token>
   "markdown": null,
   "not_modified": false,
   "session_id": null,
-  "warnings": []
+  "warnings": [],
+  "used_mode": "browser"
 }
 ```
 
@@ -604,20 +605,22 @@ make test
 - 超时预算覆盖导航 + actions + HTML 读取；
 - 风控页返回 `403 blocked`。
 
-### E2E 搜索烟测
+### E2E 烟测
 
 独立目录 `e2e/`，Python 3 标准库脚本，不进入默认 `go test ./...`：
 
 ```bash
-python3 e2e/search_smoke.py \
+python3 e2e/smoke.py \
   --base-url http://127.0.0.1 \
   --config deploy/config/xfetch-social.yaml \
-  --weibo-cookie-file /path/to/weibo_cookie.txt
+  --weibo-cookie-file /path/to/weibo_cookie.txt \
+  --xiaohongshu-cookie-file /path/to/xiaohongshu_cookie.txt
 ```
 
-- 通过已启动服务的 `/v1/scrape` 验证 B 站用户/综合搜索、微博用户/内容搜索；
-- B 站不需要 Cookie；微博用例通过 `--weibo-cookie-file` 注入 Cookie，未提供时跳过；
-- 只记录用例名、状态码和解析数量，不打印 token、Cookie 和 HTML 正文。
+- 通过已启动服务的 `/v1/scrape` 验证 B 站用户/综合搜索、微博用户/内容搜索、小红书搜索；
+- 验证通用企业官网：example.com 的 HTTP/auto 模式、anthropic.com/pricing 的重定向与 auto 模式、apple.com.cn 的浏览器模式；
+- B 站和企业官网用例不需要 Cookie；微博、小红书用例通过可选 Cookie 文件注入，未提供时跳过；
+- 只记录用例名、状态码、`used_mode` 和解析数量，不打印 token、Cookie 和 HTML 正文。
 
 ### 功能验收样本
 
@@ -633,7 +636,7 @@ python3 e2e/search_smoke.py \
 ## 13. 迁移与回滚
 
 1. Go 版先监听测试端口，例如 `:8081`；
-2. 通过单元测试和 `e2e/search_smoke.py` 搜索烟测；
+2. 通过单元测试和 `e2e/smoke.py` 端到端烟测；
 3. 构建新的 Docker 镜像并更新 compose 镜像 tag；
 4. 旧 Python 实现已从仓库移除，线上旧镜像停止后不再保留 Python 部署；
 5. 如需回滚，使用旧镜像 tag 重启容器；更早的 Python 源码可从 git 历史找回；

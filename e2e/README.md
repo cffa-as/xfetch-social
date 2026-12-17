@@ -1,4 +1,4 @@
-# E2E 搜索烟测
+# E2E 烟测
 
 [![Python](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![API](https://img.shields.io/badge/API-%2Fv1%2Fscrape-blue)](../docs/dev/architecture.md#62-post-v1scrape)
@@ -7,14 +7,19 @@
 
 ## 覆盖范围
 
-`search_smoke.py` 通过已启动服务的 `POST /v1/scrape` 执行：
+`smoke.py` 通过已启动服务的 `POST /v1/scrape` 执行：
 
-| 用例 | 页面 | Cookie |
-|---|---|---|
-| `bilibili-upuser` | `search.bilibili.com/upuser?keyword=AI客服` | 不需要 |
-| `bilibili-all` | `search.bilibili.com/all?keyword=AI客服` | 不需要 |
-| `weibo-user` | `s.weibo.com/user?q=AI客服` | 需要 |
-| `weibo-weibo` | `s.weibo.com/weibo?q=AI客服` | 需要 |
+| 用例 | 页面 / 场景 | 取页模式 | Cookie |
+|---|---|---|---|
+| `bilibili-upuser` | `search.bilibili.com/upuser?keyword=AI客服` | `browser` | 不需要 |
+| `bilibili-all-auto` | `search.bilibili.com/all?keyword=AI客服`，带 `wait_ms` | `auto`（应选择浏览器） | 不需要 |
+| `weibo-user` | `s.weibo.com/user?q=AI客服` | `browser` | 需要 |
+| `weibo-weibo` | `s.weibo.com/weibo?q=AI客服` | `browser` | 需要 |
+| `xiaohongshu-search` | 小红书搜索页，click `#user` + wait `.user-list-item` | `browser` | 需要 |
+| `company-example-http` | `example.com` HTML | `http` | 不需要 |
+| `company-example-auto` | `example.com` Markdown，默认模式 | `auto`（应使用 HTTP） | 不需要 |
+| `company-anthropic-pricing-auto` | `anthropic.com/pricing` 重定向到最终价格页 | `auto`（应使用 HTTP） | 不需要 |
+| `company-apple-browser` | `www.apple.com.cn` 首页 | `browser` | 不需要 |
 
 脚本只依赖 Python 3 标准库，不打印 token、Cookie 和 HTML 正文。
 
@@ -33,11 +38,14 @@ docker compose -f deploy/compose.yml up -d --build
 执行烟测：
 
 ```bash
-python3 e2e/search_smoke.py \
+python3 e2e/smoke.py \
   --base-url http://127.0.0.1 \
   --config deploy/config/xfetch-social.yaml \
-  --weibo-cookie-file /path/to/weibo_cookie.txt
+  --weibo-cookie-file /path/to/weibo_cookie.txt \
+  --xiaohongshu-cookie-file /path/to/xiaohongshu_cookie.txt
 ```
+
+未提供 Cookie 文件时，对应平台用例会标记 `[SKIP]`，其余用例照常执行。
 
 ## 参数
 
@@ -45,8 +53,9 @@ python3 e2e/search_smoke.py \
 |---|---|---|
 | `--base-url` | 否 | 服务地址，默认 `http://127.0.0.1:8080` |
 | `--config` | 是 | 服务 YAML 配置，用于读取 Bearer token |
-| `--weibo-cookie-file` | 否 | 一行微博 Cookie 文件；不传时跳过微博用例，只跑 B 站 |
+| `--weibo-cookie-file` | 否 | 一行微博 Cookie 文件；不传时跳过微博用例 |
+| `--xiaohongshu-cookie-file` | 否 | 一行小红书 Cookie 文件；不传时跳过小红书用例 |
 | `--timeout-ms` | 否 | 传给 `/v1/scrape` 的超时时间，默认 `90000` |
-| `--html-dir` | 否 | 保存返回的 HTML 到指定目录，便于排查解析或风控问题 |
+| `--output-dir` | 否 | 保存返回的 HTML / Markdown 到指定目录，便于排查解析或风控问题 |
 
 退出码：全部通过为 `0`，有用例失败为 `1`。

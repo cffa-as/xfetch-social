@@ -110,13 +110,24 @@ func (s *Service) Scrape(ctx context.Context, req Request) (interface{}, *APIErr
 	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, req.timeout())
 	defer cancel()
-	if !req.renderJS() {
+	if req.Mode == modeHTTP {
 		return s.fetchHTTP(timeoutCtx, req)
 	}
-	if req.SessionID != "" {
-		return s.continueSession(timeoutCtx, req)
+	if req.Mode == modeAuto && !req.needsBrowser() {
+		resp, apiErr := s.fetchHTTP(timeoutCtx, req)
+		if shouldFallbackToBrowser(timeoutCtx, resp, apiErr) {
+			return s.fetchBrowser(timeoutCtx, req)
+		}
+		return resp, apiErr
 	}
-	return s.fetchNew(timeoutCtx, req)
+	return s.fetchBrowser(timeoutCtx, req)
+}
+
+func (s *Service) fetchBrowser(ctx context.Context, req Request) (interface{}, *APIError) {
+	if req.SessionID != "" {
+		return s.continueSession(ctx, req)
+	}
+	return s.fetchNew(ctx, req)
 }
 
 func (s *Service) fetchNew(ctx context.Context, req Request) (interface{}, *APIError) {
@@ -177,7 +188,9 @@ func (s *Service) fetchNew(ctx context.Context, req Request) (interface{}, *APIE
 		finalURL = state.FinalURL
 	}
 	if status == 304 {
-		return notModifiedResponse(finalURL, headers, nil), nil
+		resp := notModifiedResponse(finalURL, headers, nil)
+		resp.UsedMode = modeBrowser
+		return resp, nil
 	}
 
 	if len(req.Actions) > 0 {
@@ -217,6 +230,7 @@ func (s *Service) fetchNew(ctx context.Context, req Request) (interface{}, *APIE
 		Headers:     slimHeaders(headers),
 		NotModified: false,
 		SessionID:   nil,
+		UsedMode:    modeBrowser,
 	}
 	if req.Format == "html" {
 		h := html
@@ -306,7 +320,9 @@ func (s *Service) continueSession(ctx context.Context, req Request) (interface{}
 	}
 	sessionID := req.SessionID
 	if status == 304 {
-		return notModifiedResponse(finalURL, headers, &sessionID), nil
+		resp := notModifiedResponse(finalURL, headers, &sessionID)
+		resp.UsedMode = modeBrowser
+		return resp, nil
 	}
 
 	html, err := sess.Page.HTMLWithRetry(ctx)
@@ -327,6 +343,7 @@ func (s *Service) continueSession(ctx context.Context, req Request) (interface{}
 		Headers:     slimHeaders(headers),
 		NotModified: false,
 		SessionID:   &sessionID,
+		UsedMode:    modeBrowser,
 	}
 	if req.Format == "html" {
 		h := html
@@ -368,7 +385,9 @@ func (s *Service) checkNotModified(ctx context.Context, req Request) (*ScrapeRes
 			headers[k] = vals[0]
 		}
 	}
-	return notModifiedResponse(req.URL, headers, nil), true
+	respOut := notModifiedResponse(req.URL, headers, nil)
+	respOut.UsedMode = modeBrowser
+	return respOut, true
 }
 
 func waitLoadBestEffort(ctx context.Context, page *browser.Page) {

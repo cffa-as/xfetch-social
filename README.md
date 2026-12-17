@@ -43,7 +43,7 @@ flowchart LR
 ## 核心能力
 
 - **完整浏览器环境**：Go 单二进制 + `go-rod/rod` 通过 CDP 控制完整 Chromium；Linux 上用 Xvfb 运行有头模式。
-- **双取页模式**：默认使用完整 Chromium 渲染；`render_js=false` 时直接 HTTP 获取原始 HTML，适合 SSR/静态页面。
+- **三态取页模式**：`mode` 默认 `auto`，先尝试免浏览器 HTTP 拉取，遇空壳、拦截或请求失败时自动升级 Chromium；也可显式指定 `browser` 或 `http`。
 - **页面动作**：支持 `click`、`scroll`、`fill_page`、`enter`、`wait selector`、`wait response`。
 - **请求级 Cookie**：按可注册父域注入，适配跨子域登录态；Cookie 只存在当前浏览器 context。
 - **会话复用**：通过 `keep_session` / `session_id` / `close_session` 在多个请求之间复用同一页面。
@@ -124,7 +124,7 @@ Authorization: Bearer <config.token>
 | `close_session` | 关闭 session，需带 `session_id` |
 | `timeout_ms` | 整个请求的总超时预算，默认 `60000`，范围 `1000`–`300000` |
 | `wait_ms` | 导航和页面动作完成后、读取内容前额外等待，默认 `0`，范围 `0`–`30000` |
-| `render_js` | 是否使用浏览器执行 JS，默认 `true`；设为 `false` 时直接 HTTP 拉原始 HTML，不支持 actions/session |
+| `mode` | 取页模式，`auto`（默认）、`browser`、`http`。`auto` 先 HTTP，失败或空壳时升级浏览器；`http` 不启动 Chromium，不支持 actions/wait_ms/session |
 
 ## 配置
 
@@ -211,7 +211,7 @@ deploy/
 | [docs/api.md](docs/api.md) | 使用者 | Markdown 版 API 参考：请求、响应、动作、session、错误码 |
 | [docs/dev/architecture.md](docs/dev/architecture.md) | 开发者 | 架构设计、运行模型、内部流程、部署与回滚 |
 | [docs/dev/development.md](docs/dev/development.md) | 开发者 | 本地开发、单元测试、E2E 测试 |
-| [e2e/README.md](e2e/README.md) | 开发者 | B 站/微博搜索 E2E 烟测 |
+| [e2e/README.md](e2e/README.md) | 开发者 | 适配平台、企业官网与取页模式 E2E 烟测 |
 
 ## 边界与回滚
 

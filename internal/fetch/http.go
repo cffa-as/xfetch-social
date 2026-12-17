@@ -66,7 +66,9 @@ func (s *Service) fetchHTTP(ctx context.Context, req Request) (interface{}, *API
 		finalURL = resp.Request.URL.String()
 	}
 	if resp.StatusCode == http.StatusNotModified {
-		return notModifiedResponse(finalURL, headers, nil), nil
+		out := notModifiedResponse(finalURL, headers, nil)
+		out.UsedMode = modeHTTP
+		return out, nil
 	}
 
 	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPResponseBytes+1))
@@ -105,6 +107,13 @@ func (s *Service) fetchHTTP(ctx context.Context, req Request) (interface{}, *API
 		Headers:     slimHeaders(headers),
 		NotModified: false,
 		SessionID:   nil,
+		UsedMode:    modeHTTP,
+	}
+	n := staticVisibleTextLen(html)
+	hasMarkup := hasHTMLMarkup(html)
+	out.shellLike = status != http.StatusNoContent && hasMarkup && n < lowVisibleContentThreshold
+	if out.shellLike {
+		out.Warnings = append(out.Warnings, "low_visible_content")
 	}
 	if req.Format == "html" {
 		h := html
