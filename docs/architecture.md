@@ -5,7 +5,7 @@
 
 ## 1. 背景与目标
 
-`xfetch-social` 是 xfetch 的社媒浏览器变体，当前主要用于小红书、B 站等可通过公开网页/浏览器访问的站点 HTML 抓取。Python 版使用 FastAPI + Playwright，能工作，但部署依赖 Python venv、Playwright driver 和浏览器安装流程，服务形态不够轻。
+`xfetch-social` 是 xfetch 的社媒浏览器变体，当前主要用于小红书、B 站、微博等可通过公开网页/浏览器访问的站点 HTML 抓取（微博通常需要登录态 Cookie）。Python 版使用 FastAPI + Playwright，能工作，但部署依赖 Python venv、Playwright driver 和浏览器安装流程，服务形态不够轻。
 
 Go 版目标：
 
