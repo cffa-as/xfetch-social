@@ -18,7 +18,7 @@ const (
 	maxTimeoutMs     = 300000
 )
 
-// Request is the JSON request body for POST /v2/scrape.
+// Request is the JSON request body for POST /v1/scrape.
 type Request struct {
 	URL          string            `json:"url,omitempty"`
 	Format       string            `json:"format,omitempty"`

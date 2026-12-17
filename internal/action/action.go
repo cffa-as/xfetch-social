@@ -15,7 +15,7 @@ import (
 
 const actionSettleDelay = 200 * time.Millisecond
 
-// Action is one page action from a /v2/scrape request.
+// Action is one page action from a /v1/scrape request.
 type Action struct {
 	Type     string  `json:"type"`
 	Selector *string `json:"selector,omitempty"`

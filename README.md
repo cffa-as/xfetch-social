@@ -28,7 +28,7 @@
 
 ```mermaid
 flowchart LR
-    Caller[调用方] -->|POST /v2/scrape| XF[xfetch-social]
+    Caller[调用方] -->|POST /v1/scrape| XF[xfetch-social]
     XF --> Chromium[Chromium<br/>incognito context]
     Chromium --> Site[目标站点]
     Prom[prometheus] -->|内部抓取指标| XF
@@ -85,7 +85,7 @@ docker compose -f deploy/compose.yml up -d --build
 ### 第一个请求
 
 ```bash
-curl -X POST http://127.0.0.1/v2/scrape \
+curl -X POST http://127.0.0.1/v1/scrape \
   -H "Authorization: Bearer <config.token>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -101,7 +101,7 @@ curl -X POST http://127.0.0.1/v2/scrape \
 
 | 方法 | 路径 | 鉴权 | 用途 |
 |---|---|---|---|
-| `POST` | `/v2/scrape` | 是 | 页面抓取与会话操作 |
+| `POST` | `/v1/scrape` | 是 | 页面抓取与会话操作 |
 
 请求头需要：
 
@@ -109,7 +109,7 @@ curl -X POST http://127.0.0.1/v2/scrape \
 Authorization: Bearer <config.token>
 ```
 
-`POST /v2/scrape` 主要字段：
+`POST /v1/scrape` 主要字段：
 
 | 字段 | 说明 |
 |---|---|

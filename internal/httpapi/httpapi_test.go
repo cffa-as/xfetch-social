@@ -45,7 +45,7 @@ func TestHealthz(t *testing.T) {
 
 func TestScrapeRequiresAuth(t *testing.T) {
 	h, _ := newTestHandler(t)
-	req := httptest.NewRequest(http.MethodPost, "/v2/scrape", strings.NewReader(`{"url":"https://example.com"}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/scrape", strings.NewReader(`{"url":"https://example.com"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -63,7 +63,7 @@ func TestScrapeRequiresAuth(t *testing.T) {
 
 func TestScrapeRejectsInvalidJSON(t *testing.T) {
 	h, _ := newTestHandler(t)
-	req := httptest.NewRequest(http.MethodPost, "/v2/scrape", strings.NewReader(`{"url":"https://example.com","unknown":1}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/scrape", strings.NewReader(`{"url":"https://example.com","unknown":1}`))
 	req.Header.Set("Authorization", "Bearer test-token")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -81,7 +81,7 @@ func TestScrapeRejectsInvalidJSON(t *testing.T) {
 
 func TestScrapeValidationRunsBeforeBrowser(t *testing.T) {
 	h, _ := newTestHandler(t)
-	req := httptest.NewRequest(http.MethodPost, "/v2/scrape", strings.NewReader(`{"url":"http://127.0.0.1/"}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/scrape", strings.NewReader(`{"url":"http://127.0.0.1/"}`))
 	req.Header.Set("Authorization", "Bearer test-token")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -100,7 +100,7 @@ func TestScrapeValidationRunsBeforeBrowser(t *testing.T) {
 func TestScrapeRejectsOversizedBody(t *testing.T) {
 	h, _ := newTestHandler(t)
 	big := `{"url":"https://example.com","cookie":"` + strings.Repeat("a", maxBodyBytes+10) + `"}`
-	req := httptest.NewRequest(http.MethodPost, "/v2/scrape", strings.NewReader(big))
+	req := httptest.NewRequest(http.MethodPost, "/v1/scrape", strings.NewReader(big))
 	req.Header.Set("Authorization", "Bearer test-token")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -138,7 +138,7 @@ func TestMetricsExposesGaugesAndCounters(t *testing.T) {
 	healthReq := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	h.ServeHTTP(httptest.NewRecorder(), healthReq)
 
-	req := httptest.NewRequest(http.MethodPost, "/v2/scrape", strings.NewReader(`{"url":"http://127.0.0.1/"}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/scrape", strings.NewReader(`{"url":"http://127.0.0.1/"}`))
 	req.Header.Set("Authorization", "Bearer test-token")
 	h.ServeHTTP(httptest.NewRecorder(), req)
 

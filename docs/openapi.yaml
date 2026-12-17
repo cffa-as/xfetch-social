@@ -15,7 +15,7 @@ tags:
 - name: 页面抓取
   description: 渲染页面、执行页面动作并管理会话
 paths:
-  /v2/scrape:
+  /v1/scrape:
     post:
       tags:
       - 页面抓取

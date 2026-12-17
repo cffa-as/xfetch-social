@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""端到端搜索页 smoke test：通过 /v2/scrape 验证 B 站和微博搜索功能。
+"""端到端搜索页 smoke test：通过 /v1/scrape 验证 B 站和微博搜索功能。
 
 只依赖 Python 3 标准库。服务需要已经启动，并且运行环境里有完整 Chromium/Xvfb。
 """
@@ -37,7 +37,7 @@ def read_cookie_file(path: Path) -> str:
 
 
 def scrape(base_url: str, token: str, payload: dict, timeout_s: float) -> dict:
-    url = base_url.rstrip("/") + "/v2/scrape"
+    url = base_url.rstrip("/") + "/v1/scrape"
     req = urllib.request.Request(
         url,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -185,7 +185,7 @@ def main() -> int:
         "--timeout-ms",
         type=int,
         default=90000,
-        help="per-request timeout_ms passed to /v2/scrape (default: 90000)",
+        help="per-request timeout_ms passed to /v1/scrape (default: 90000)",
     )
     parser.add_argument(
         "--html-dir",

@@ -135,7 +135,7 @@ func newMetrics() *metrics {
 
 func normalizePath(path string) string {
 	switch path {
-	case "/healthz", "/v2/scrape", "/metrics", "/status":
+	case "/healthz", "/v1/scrape", "/metrics", "/status":
 		return path
 	default:
 		return "other"
@@ -207,7 +207,7 @@ func (m *metrics) render(stats fetch.Stats, inflight int) string {
 	m.mu.Unlock()
 
 	var b strings.Builder
-	b.WriteString("# HELP xfetch_inflight_requests Number of /v2/scrape requests currently in flight.\n")
+	b.WriteString("# HELP xfetch_inflight_requests Number of /v1/scrape requests currently in flight.\n")
 	b.WriteString("# TYPE xfetch_inflight_requests gauge\n")
 	fmt.Fprintf(&b, "xfetch_inflight_requests %d\n", inflight)
 	b.WriteString("# HELP xfetch_sessions Number of retained browser sessions.\n")

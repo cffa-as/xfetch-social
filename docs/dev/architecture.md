@@ -15,7 +15,7 @@
 
 ```mermaid
 flowchart LR
-    Client[调用方] -->|POST /v2/scrape| HTTP[httpapi]
+    Client[调用方] -->|POST /v1/scrape| HTTP[httpapi]
     HTTP --> Fetch[fetch]
     Fetch --> Session[session]
     Fetch --> Browser[browser]
@@ -53,7 +53,7 @@ flowchart LR
 目标：
 
 - 单二进制部署，进程模型简单；
-- 保留 `/v2/scrape` 接口契约和客户端调用方式；
+- 保留 `/v1/scrape` 接口契约和客户端调用方式；
 - 保留完整 Chromium + Xvfb + 反自动化启动参数；
 - 支持 Cookie 注入、页面动作、会话复用、风控页识别和代理；
 - 低并发、内存可控、可观测、可回滚。
@@ -135,7 +135,7 @@ httpapi -> fetch -> browser / session / action / blocked / htmlmd
 
 - 不写 `if site == "xiaohongshu"`、站点专用选择器或站点专用字段解析；
 - 站点差异通过请求参数表达：`url`、`cookie`、`headers`、`actions`、`timeout_ms`；
-- 新增站点优先验证能否用现有参数组合完成；缺少通用能力时再扩展 `/v2/scrape`；
+- 新增站点优先验证能否用现有参数组合完成；缺少通用能力时再扩展 `/v1/scrape`；
 - `blocked` 只保留通用 HTTP 状态和通用验证文案，站点专属判断由调用方负责；
 - 站点配方变更不需要改服务代码或重新发版。
 
@@ -194,7 +194,7 @@ deploy/
 - 配置 `proxy.server` 后，Chromium 启动时传入 `--proxy-server`；
 - 配置 `proxy.bypass` 时传入 `--proxy-bypass-list`；
 - 配置 `proxy.username` / `proxy.password` 时，通过 CDP Fetch 鉴权事件响应代理 407；
-- `/v2/scrape` 的条件请求 HTTP 回退也复用同一代理配置；
+- `/v1/scrape` 的条件请求 HTTP 回退也复用同一代理配置；
 - 代理密码不进入日志和状态接口。
 
 ### 5.3 并发与会话
@@ -226,12 +226,12 @@ deploy/
 
 | 方法 | 路径 | 鉴权 | 范围 | 用途 |
 |---|---|---|---|---|
-| `POST` | `/v2/scrape` | 是 | 使用者 API | 抓取页面、执行动作、session 操作 |
+| `POST` | `/v1/scrape` | 是 | 使用者 API | 抓取页面、执行动作、session 操作 |
 | `GET` | `/healthz` | 否 | 内部/运维 | 存活检查 |
 | `GET` | `/metrics` | 是 | 内部/监控 | Prometheus 指标，供 Prometheus 抓取 |
 | `GET` | `/status` | 是 | 内部/运维 | 当前任务和并发/session 状态 |
 
-使用者 API 文档只包含 `POST /v2/scrape`；监控通过独立 Grafana 前端页面查看，`/metrics`、`/status`、`/healthz` 属于内部/运维接口，不在 Scalar 文档中展示。
+使用者 API 文档只包含 `POST /v1/scrape`；监控通过独立 Grafana 前端页面查看，`/metrics`、`/status`、`/healthz` 属于内部/运维接口，不在 Scalar 文档中展示。
 
 除 `/healthz` 外，请求头都带：
 
@@ -239,7 +239,7 @@ deploy/
 Authorization: Bearer <config.token>
 ```
 
-### 6.2 `POST /v2/scrape`
+### 6.2 `POST /v1/scrape`
 
 请求示例：
 
@@ -343,7 +343,7 @@ Authorization: Bearer <config.token>
 
 | 指标 | 类型 | 说明 |
 |---|---|---|
-| `xfetch_inflight_requests` | gauge | 当前处理中的 `/v2/scrape` 请求数 |
+| `xfetch_inflight_requests` | gauge | 当前处理中的 `/v1/scrape` 请求数 |
 | `xfetch_sessions` / `xfetch_max_sessions` | gauge | 当前 session 数和上限 |
 | `xfetch_concurrency_in_use` / `xfetch_max_concurrency` | gauge | 当前并发占用和上限 |
 | `xfetch_scrape_success_total` | counter | 抓取成功数 |
@@ -387,7 +387,7 @@ sequenceDiagram
     participant T as Session Manager
     participant B as Browser Manager
     participant P as Page/Action Runner
-    C->>S: POST /v2/scrape
+    C->>S: POST /v1/scrape
     S->>S: Bearer 鉴权 + JSON 校验 + 总超时 context
     alt 带 session_id
         S->>T: 取 session（占用并发名额）
@@ -561,7 +561,7 @@ Prometheus 的 `authorization.credentials` 需要和 `xfetch-social.yaml` 的 `t
 
 ## 11. 安全与边界
 
-- `/v2/scrape`、`/metrics`、`/status` 校验 Bearer token；请求体限制 1MB；
+- `/v1/scrape`、`/metrics`、`/status` 校验 Bearer token；请求体限制 1MB；
 - 不打印 token、Cookie、代理密码、HTML 正文；
 - 默认拒绝 loopback/private/link-local/metadata 目标地址；
 - Action 只支持白名单，不执行任意 JS；
@@ -589,7 +589,7 @@ make test
 
 在带 Chromium/Xvfb 的 Docker 环境中验证：
 
-- `/healthz`、`/v2/scrape` 抓取公开页面 HTML / Markdown；
+- `/healthz`、`/v1/scrape` 抓取公开页面 HTML / Markdown；
 - `click`、`fill_page`、`enter`、`wait selector`、`wait response`；
 - `keep_session` 续操作和 `close_session`；
 - 并发请求不超 `max_concurrency`；
@@ -608,7 +608,7 @@ python3 e2e/search_smoke.py \
   --weibo-cookie-file /path/to/weibo_cookie.txt
 ```
 
-- 通过已启动服务的 `/v2/scrape` 验证 B 站用户/综合搜索、微博用户/内容搜索；
+- 通过已启动服务的 `/v1/scrape` 验证 B 站用户/综合搜索、微博用户/内容搜索；
 - B 站不需要 Cookie；微博用例通过 `--weibo-cookie-file` 注入 Cookie，未提供时跳过；
 - 只记录用例名、状态码和解析数量，不打印 token、Cookie 和 HTML 正文。
 

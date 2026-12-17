@@ -88,7 +88,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/healthz":
 		h.healthz(rw, r)
-	case "/v2/scrape":
+	case "/v1/scrape":
 		h.scrape(rw, r, rid)
 	case "/metrics":
 		h.metricsEndpoint(rw, r)

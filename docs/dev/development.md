@@ -55,7 +55,7 @@ make build    # 生成 bin/xfetch-social
 
 需要真实浏览器时，建议在带 Chromium/Xvfb 的 Docker 环境中进行，重点检查：
 
-- `/healthz`、`/v2/scrape` 抓取公开页面 HTML / Markdown；
+- `/healthz`、`/v1/scrape` 抓取公开页面 HTML / Markdown；
 - `click`、`fill_page`、`enter`、`wait selector`、`wait response`；
 - `keep_session` 续操作和 `close_session`；
 - 并发请求不超 `max_concurrency`；
