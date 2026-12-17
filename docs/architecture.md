@@ -131,29 +131,28 @@ deploy/
 
 浏览器可执行文件通过 `XFECTH_CHROMIUM_PATH` 指定，默认使用部署时安装的完整 Chromium。
 
-### 4.2 浏览器 watchdog 与健康检查
+### 4.2 浏览器异常与健康检查
 
-- 进程启动时 Chromium 启动失败：直接退出，由 systemd 重启。
-- 运行期 watchdog 定期检查浏览器连接/页面创建能力；异常时尝试重建浏览器，并把 `browser_ok` 置为 false。
-- `/healthz` 区分 liveness 和 readiness：
-  - 服务进程能响应 HTTP：liveness；
-  - Chromium 可创建页面且会话管理器正常：readiness。
+- 进程启动时 Chromium 启动失败：直接退出，由 systemd `Restart=on-failure` 重启。
+- 运行期 Chromium 崩溃：当前在途请求失败；如果浏览器实例无法恢复，进程退出，由 systemd 拉起，不在进程内做复杂 watchdog。
+- `/healthz` 保持简单，只返回服务存活和 session 计数：
+
+```json
+{
+  "ok": true,
+  "sessions": 0,
+  "max_sessions": 2
+}
+```
 
 ### 4.3 并发与会话
 
 - `XFECTH_MAX_CONCURRENCY`：全局 semaphore，限制同时执行的页面抓取数；续用 `session_id` 的请求也占用名额。
 - `XFECTH_MAX_SESSIONS`：最多保留的会话数。
 - `XFECTH_SESSION_IDLE_SECONDS`：会话空闲回收时间，后台定时清理。
-- session 状态机：
-
-```text
-created -> active -> idle -> closing -> closed
-```
-
-- 只有 `idle` 状态的 session 可以被空闲回收或 LRU 淘汰；`active` session 不能被淘汰。
-- 达到 `MAX_SESSIONS` 且没有可淘汰的 idle session 时，返回 `503 too_many_sessions`，`retryable=true`，避免关闭正在执行的 session。
-- 同一 session 上的续操作串行执行；`close_session` 需要等待该 session 当前操作结束。
-- 锁顺序固定：先 session 锁，再浏览器 context 操作；避免持有 session 锁时等待全局资源。
+- session 记录只需要保存 context/page、`last_used` 和互斥锁，不引入正式状态机。
+- 达到 `MAX_SESSIONS` 时优先淘汰最久未使用的空闲 session；如果所有 session 都在执行中，返回 `503 retryable`，不关闭 active session。
+- 同一 session 上的续操作串行执行；`close_session` 等待该 session 当前操作结束。
 
 ## 5. HTTP API 契约
 
@@ -164,7 +163,6 @@ created -> active -> idle -> closing -> closed
 ```json
 {
   "ok": true,
-  "browser_ok": true,
   "sessions": 0,
   "max_sessions": 2
 }
@@ -185,7 +183,6 @@ Content-Type: application/json
 {
   "url": "https://www.xiaohongshu.com/search_result?keyword=AI%E5%AE%A2%E6%9C%8D",
   "format": "html",
-  "user_agent": "Mozilla/5.0 ... MicroMessenger/...",
   "cookie": "a1=...; web_session=...",
   "headers": {
     "If-None-Match": "..."
@@ -206,7 +203,6 @@ Content-Type: application/json
 - `url` 与 `session_id` 互斥；
 - `close_session` 必须带 `session_id`，不能和 `actions`、`keep_session` 同时使用；
 - `url` 只允许 `http` / `https`；
-- `user_agent` 可选；不传时使用 `XFECTH_USER_AGENT`，传入时只影响当前 context（微信文章页可传移动端微信 UA）；
 - `headers` 只允许 `If-None-Match`、`If-Modified-Since`；
 - `actions` 只允许白名单动作：`click`、`scroll`、`fill_page`、`enter`、`wait`；
 - `timeout_ms` 是**整个请求的总超时预算**，从请求开始计时，导航、Action、读取 HTML 都共享剩余时间。
@@ -266,8 +262,6 @@ Content-Type: application/json
 | `not_found` | 404 | 目标页面 404/410 |
 | `rate_limited` | 429 | 目标站点限流 |
 | `session_not_found` | 404 | session 已过期或不存在 |
-| `too_many_sessions` | 503 | 会话数已满且没有可淘汰的空闲会话 |
-| `response_too_large` | 413 | 页面 HTML 超过 `XFECTH_MAX_HTML_BYTES` 限制 |
 | `retryable` | 502/504 | 网络超时、目标 5xx、导航失败 |
 | `internal_error` | 500 | 服务内部错误 |
 
@@ -334,15 +328,13 @@ sequenceDiagram
 
 - `format=html` 返回主 frame 当前 DOM 的序列化 HTML；
 - `format=markdown` 用固定 HTML→Markdown 库转换，保持链接、图片和代码块；
-- 页面 HTML 超过 `XFECTH_MAX_HTML_BYTES` 时返回 `413 response_too_large`，避免把服务内存打满；
 - 对 JSON API 场景，HTML 可能是 Chromium 的 `<pre>` 包装；当前版本不新增 raw 格式，调用方按 HTML 解析，后续如有需要再加 `format=raw/text`。
 
 ### 6.5 页面边界行为
 
-- 只提取主 frame，不自动合并 iframe 内容；
-- 页面弹窗/新 Tab 默认不切换，避免 `page.content()` 读到错误页面；
-- `beforeunload` 弹窗自动接受，防止跳转卡死；
-- 页面下载默认取消，不落盘；
+- 只提取主 frame，不合并 iframe 内容；
+- 新 Tab/弹窗默认不切换，避免读到错误页面；
+- `beforeunload` 弹窗自动接受，下载默认取消；
 - 超时或取消时关闭本请求创建的 page/context。
 
 ### 6.6 Action 映射与语义
@@ -381,38 +373,34 @@ sequenceDiagram
 | `XFECTH_USER_AGENT` | 当前桌面 UA | 默认 User-Agent |
 | `XFECTH_TIMEZONE` | `Asia/Shanghai` | 浏览器时区 |
 | `XFECTH_BIND_ADDR` | `:80` | HTTP 监听地址 |
-| `XFECTH_ALLOW_PRIVATE_NET` | `0` | 是否允许访问私有/环回/metadata 地址 |
-| `XFECTH_MAX_HTML_BYTES` | `20971520` | 单页 HTML 最大字节数，默认 20MiB |
 
 环境变量名继续保留 `XFECTH_` 前缀，兼容现有 systemd `.env`。
 
 ## 8. 安全与边界
 
-- `/v2/scrape` 校验 Bearer token（常量时间比较），请求体限制 1MB；
+- `/v2/scrape` 校验 Bearer token，请求体限制 1MB；
 - 不打印 token、Cookie、HTML 正文；
-- 默认拒绝 loopback/private/link-local/metadata 地址，重定向后再次校验；
-- Action 只支持白名单，不执行任意 JS。安全细节不在本文展开。
+- 默认拒绝 loopback/private/link-local/metadata 地址；
+- Action 只支持白名单，不执行任意 JS。
 
-## 9. 日志与可观测性
+## 9. 日志
 
-- 使用结构化 JSON 日志输出到 stdout，由 systemd journal 收集。
-- 每条日志包含：`request_id`、HTTP 状态、耗时、错误码、是否 session 复用、并发数、sessions 数。
-- 禁止输出 Cookie、token、页面 HTML 正文和完整 URL query 中的敏感参数。
-- Chromium 启动/崩溃/重建记录生命周期日志。
-- session 创建、淘汰、空闲回收记录计数日志，便于排查泄漏。
+- 结构化 JSON 日志输出到 stdout，由 systemd journal 收集；
+- 只记录 `request_id`、HTTP 状态、耗时、错误码、并发/session 计数；
+- 禁止输出 Cookie、token 和 HTML 正文。
 
-## 10. 部署边界
+## 10. 部署
 
-部署文件放在同一仓库的 `deploy/` 目录，与 `cmd/`、`internal/` 分离。
-
-应用发布与部署契约：
+部署文件放在同一仓库的 `deploy/` 目录，与代码目录分离：
 
 ```text
-tag vX.Y.Z
-  -> 构建 xfetch-social 二进制（带 checksum）
-  -> deploy/ 中对应的 systemd/env 配置随同一 tag 固定
-  -> 服务器安装到 /opt/xfetch-social/xfetch-social
+deploy/
+  systemd/xfetch-social.service
+  env/xfetch-social.env.example
+  scripts/healthcheck.sh
 ```
+
+应用仓构建 `xfetch-social` 二进制，服务器安装到 `/opt/xfetch-social/xfetch-social`；systemd 通过 `xvfb-run` 启动，真实 `.env` 不提交到仓库。
 
 运行形态：
 
@@ -420,11 +408,9 @@ tag vX.Y.Z
 systemd
   -> xvfb-run
   -> /opt/xfetch-social/xfetch-social
-  -> 启动完整 Chromium
+  -> 完整 Chromium
   -> 监听 :80
 ```
-
-真实 `.env` 由部署时生成，不提交到仓库；仓库只保留 `deploy/env/xfetch-social.env.example`。
 
 ## 11. 测试计划
 
@@ -471,8 +457,4 @@ systemd
 ## 13. 待 review 的问题
 
 1. 选 `go-rod/rod` 是否认可？还是更偏向 `chromedp`？
-2. Session 达到 `MAX_SESSIONS` 且无 idle 可淘汰时返回 `too_many_sessions`，是否接受？
-3. 是否需要在第一版就支持 `format=raw/text`（用于 B 站公开 JSON 接口这类页面）？
-4. 如果后续需要抓取微信公众号公开文章页，请求级 `user_agent` 是否够用，还是需要按站点维护 profile 配置？
-6. 微信公众号不在支持范围内，是否同意在 README/接口文档中明确标注？
-5. 是否保留 Python 版一个发布周期作为回滚？我建议保留。
+2. 是否保留 Python 版一个发布周期作为回滚？我建议保留。
