@@ -21,13 +21,13 @@ token 来自服务配置文件 `deploy/config/xfetch-social.yaml` 中的 `token`
 
 | 方法 | 路径 | 鉴权 | 用途 |
 |---|---|---|---|
-| `POST` | `/v2/scrape` | 是 | 抓取页面、执行动作、操作 session |
+| `POST` | `/v2/scrape` | 是 | 页面抓取与会话操作 |
 
 ---
 
 ## `POST /v2/scrape`
 
-抓取页面，或在已有 session 上继续执行动作。
+在隔离的浏览器上下文中打开目标页面，按需注入 Cookie、执行页面动作并返回 HTML 或 Markdown；也可通过 session 连续完成多步操作。
 
 ### 请求头
 

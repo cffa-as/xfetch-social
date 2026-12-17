@@ -2,43 +2,41 @@ openapi: 3.1.0
 info:
   title: xfetch-social API
   version: 0.1.0
-  description: '`xfetch-social` 社媒浏览器抓取服务的 HTTP API。
+  description: 'xfetch-social 面向社媒与动态网页的浏览器抓取服务，支持页面渲染、Cookie 注入、页面动作和会话复用。
 
 
-    - 接口需要 `Authorization: Bearer <token>`
-
-    - `POST /v2/scrape` 支持 HTML/Markdown 输出、Cookie 注入、页面动作和 session 复用
-
-
-    详细说明和错误码见仓库中的 `docs/api.md`。监控面板由独立 Grafana 页面提供，不在使用者 API 文档范围内。'
+    所有接口使用 `Authorization: Bearer <token>` 认证。完整参数说明和错误码见 `docs/api.md`。'
 servers:
 - url: /
   description: 当前部署地址
 security:
 - bearerAuth: []
 tags:
-- name: 抓取
-  description: 页面抓取、动作执行和 session 操作
+- name: 页面抓取
+  description: 渲染页面、执行页面动作并管理会话
 paths:
   /v2/scrape:
     post:
       tags:
-      - 抓取
-      summary: 抓取页面或继续 session
-      description: '使用独立 incognito context 打开目标页面，按需注入 Cookie、执行页面动作并返回 HTML 或 Markdown。
+      - 页面抓取
+      summary: 页面抓取与会话操作
+      description: '在隔离的浏览器上下文中打开目标页面，按需注入 Cookie、执行页面动作并返回 HTML 或 Markdown。
 
 
-        约束：
+        可通过 `keep_session`、`session_id` 和 `close_session` 在同一会话中连续完成多步操作。
+
+
+        请求约束：
 
         - `url` 与 `session_id` 互斥，两者至少提供一个
 
-        - `close_session` 必须带 `session_id`，不能和 `actions`、`keep_session` 同时使用
+        - `close_session` 必须配合 `session_id` 使用，且不能同时传入 `actions` 或 `keep_session`
 
-        - `headers` 只允许 `If-None-Match`、`If-Modified-Since`
+        - `headers` 仅支持 `If-None-Match` 和 `If-Modified-Since`
 
-        - `timeout_ms` 是整个请求的总超时预算，导航、动作、HTML 读取共享剩余时间
+        - `timeout_ms` 为整个请求的总超时预算，导航、页面动作和内容读取共享剩余时间
 
-        - 目标地址不能是 localhost、私网、回环、链路本地或 metadata 地址
+        - 目标地址不能是 localhost、私网、回环、链路本地或云元数据地址
 
         '
       requestBody:
