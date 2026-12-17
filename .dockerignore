@@ -9,3 +9,4 @@ __pycache__/
 .browsers/
 docs/
 testdata/
+e2e/

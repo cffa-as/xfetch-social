@@ -106,6 +106,8 @@ make build
 
 测试覆盖配置、请求校验、Cookie 父域推导、风控识别、session 淘汰和 HTTP 鉴权/错误响应；浏览器抓取链路需要在带 Chromium/Xvfb 的 Docker 环境中做 smoke test。
 
+真实站点的搜索功能端到端烟测放在独立目录 [`e2e/`](e2e/README.md)，使用 Python 3 标准库脚本调用已启动服务的 `/v2/scrape`，覆盖 B 站用户/综合搜索和微博用户/内容搜索。
+
 ## 部署
 
 推荐使用 Docker。部署文件在 `deploy/` 目录，与 `cmd/`、`internal/` 代码目录分离：
@@ -132,7 +134,7 @@ docker compose -f deploy/docker/docker-compose.yml up -d --build
 
 ## 回滚说明
 
-仓库暂时保留旧版 Python 实现（`app.py`、`requirements.txt`）一个发布周期，用于 Go 版切换后的回滚；新功能和默认镜像以 Go 版为准。
+旧版 Python 实现已从仓库移除；如线上仍运行旧 Python 镜像，切换 Go 版后可在观察期内通过旧镜像 tag 回滚，旧代码可在 git 历史中查看。
 
 ## 已知边界
 

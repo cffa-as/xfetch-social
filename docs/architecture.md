@@ -32,7 +32,7 @@ Go 版目标：
 | `go-rod/rod` | **已选** | API 抽象比 chromedp 高，支持导航、Cookie、点击、输入、等待、CDP 事件监听；单二进制，不依赖 Node/Playwright driver |
 | `chromedp` | 未选 | 同样直接 CDP，但动作、会话和等待封装需要更多样板代码 |
 | `playwright-go` | 未选 | 仍需 Playwright driver 和浏览器安装流程，没有达到“Go 单二进制”的主要收益 |
-| 继续 Python | 保留一周期回滚 | 已验证过小红书、B 站等社媒页面链路，Go 版完成 parity 后保留一个发布周期作为回滚 |
+| 原 Python 版 | 已下线 | 源码已从仓库移除；如线上仍运行旧镜像，观察期内可通过旧镜像 tag 回滚，旧代码保留在 git 历史 |
 
 ## 3. 仓库边界与代码结构
 
@@ -485,6 +485,13 @@ compose 配置包含：
 - 超时预算覆盖导航 + actions + HTML 读取；
 - 风控页返回 `403 blocked`。
 
+### E2E 搜索烟测
+
+- 独立目录 `e2e/`，Python 3 标准库脚本，不进入默认 `go test ./...`；
+- 通过已启动服务的 `/v2/scrape` 验证 B 站用户/综合搜索、微博用户/内容搜索；
+- B 站不需要 Cookie；微博用例通过 `--weibo-cookie-file` 注入 Cookie，未提供时跳过；
+- 只记录用例名、状态码和解析数量，不打印 token、Cookie 和 HTML 正文。
+
 ### 功能验收样本
 
 | 场景 | 输入 | 期望 |
@@ -501,13 +508,14 @@ compose 配置包含：
 ## 12. 迁移与回滚
 
 1. Go 版先监听测试端口，例如 `:8081`；
-2. 用相同请求对比 Python 版和 Go 版的 `final_url`、`html`、`status`、`session_id`；
-3. 通过 smoke test 和合同回归后，构建新的 Docker 镜像并更新 compose 镜像 tag；
-4. Python 版镜像/二进制保留一个版本周期，作为回滚；
-5. 回滚方式：切回旧镜像 tag 并重启容器；
+2. 通过单元测试和 `e2e/search_smoke.py` 搜索烟测；
+3. 构建新的 Docker 镜像并更新 compose 镜像 tag；
+4. 旧 Python 实现已从仓库移除，线上旧镜像停止后不再保留 Python 部署；
+5. 如切换后需要回滚，使用旧镜像 tag 重启容器；更早的 Python 源码可从 git 历史找回；
 6. 对外 API 不变，调用方无需改地址或 token。
 
 ## 13. 已确认决策
 
 1. 使用 `go-rod/rod`，直接通过 CDP 控制完整 Chromium。
-2. Python 版保留一个发布周期作为回滚；Go 版完成合同回归和 smoke test 后再切流量。
+2. 旧 Python 实现已下线并从仓库移除；如已部署旧镜像，观察期内仍可通过旧镜像 tag 回滚。
+3. E2E 测试单独放在 `e2e/` 目录，使用 Python 3 标准库脚本，不进入默认 `go test ./...`。

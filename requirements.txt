@@ -1,5 +1,0 @@
-fastapi
-uvicorn[standard]
-playwright
-markdownify
-pydantic>=2
