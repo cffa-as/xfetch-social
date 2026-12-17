@@ -5,7 +5,7 @@ info:
   description: 'xfetch-social 面向社媒与动态网页的浏览器抓取服务，支持页面渲染、Cookie 注入、页面动作和会话复用。
 
 
-    所有接口使用 `Authorization: Bearer <token>` 认证。完整参数说明和错误码见 `docs/api.md`。'
+    所有接口使用 `Authorization: Bearer <token>` 认证。'
 servers:
 - url: /
   description: 当前部署地址
@@ -51,7 +51,7 @@ paths:
               timeout_ms: 60000
       responses:
         '200':
-          description: 抓取成功、304 未修改或关闭 session 的响应
+          description: 请求成功：返回页面内容、304 未修改结果或关闭会话结果
           content:
             application/json:
               schema:
@@ -247,6 +247,7 @@ components:
           description: 整个请求的总超时预算
     ScrapeResponse:
       type: object
+      description: 页面抓取或会话操作成功时的响应
       properties:
         success:
           type: boolean
@@ -287,6 +288,7 @@ components:
           description: 保留或复用 session 时返回
     CloseResponse:
       type: object
+      description: 关闭会话成功时的响应
       properties:
         success:
           type: boolean
@@ -323,6 +325,7 @@ components:
           description: 目标站点返回 Retry-After 时出现
     ErrorResponse:
       type: object
+      description: 请求失败时的统一错误响应
       properties:
         success:
           type: boolean
