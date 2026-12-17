@@ -5,8 +5,8 @@ services:
       dockerfile: deploy/docker/Dockerfile
     image: xfetch-social:local
     restart: unless-stopped
-    env_file:
-      - ../env/xfetch-social.env
+    volumes:
+      - ../config/xfetch-social.yaml:/app/config.yaml:ro
     ports:
       - "80:8080"
     shm_size: "512m"

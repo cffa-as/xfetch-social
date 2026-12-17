@@ -1,0 +1,11 @@
+# xfetch-social configuration
+# Copy to deploy/config/xfetch-social.yaml and fill the real values.
+# Do not commit the real config file.
+token: change-me
+bind: ":8080"
+max_sessions: 2
+max_concurrency: 2
+session_idle_seconds: 300
+chromium_path: /usr/bin/chromium
+user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+timezone: "Asia/Shanghai"

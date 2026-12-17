@@ -43,13 +43,13 @@ Go 版目标：
 | 目录 | 内容 |
 |---|---|
 | `cmd/`、`internal/` | Go 应用源码和测试 |
-| `deploy/` | Docker、Xvfb 启动方式、环境变量模板、部署和健康检查脚本 |
+| `deploy/` | Docker、Xvfb 启动方式、配置模板、部署和健康检查脚本 |
 | `docs/` | 架构和接口文档 |
 
 原则：
 
 - `deploy/` 不进入 `internal/` 或 `cmd/`；
-- 代码仓不保存真实 `.env`、token、cookie；
+- 代码仓不保存真实配置文件、token、cookie；
 - 部署目录内的文件只负责“怎么跑起来”，不包含浏览器操作逻辑；
 - 同一版本 tag 同时固定代码和部署文件，避免版本错配。
 
@@ -59,7 +59,7 @@ Go 版目标：
 xfetch-social/
   cmd/
     xfetch-social/
-      main.go                # 仅做启动 wiring：config -> service -> http server
+      main.go                # Go 程序入口：解析 -config、加载 YAML、组装依赖、启动 HTTP server
   internal/
     config/                  # 环境变量读取、默认值、校验
     fetch/                   # 抓取用例编排：导航、会话、动作、输出
@@ -88,6 +88,8 @@ xfetch-social/
 - `browser` 封装 Chromium/CDP，后续替换 rod/chromedp 时不影响 HTTP 层；
 - `blocked` 和 `htmlmd` 保持纯函数，方便单测；
 - 只有确有多个实现时才抽接口，避免为了“架构感”堆 interface。
+
+`cmd/xfetch-social/main.go` 是 Go 的约定程序入口：仓库可以有多个可执行程序时，每个程序放在 `cmd/<name>/` 下。这个文件只做启动 wiring（读参数、加载配置、创建 browser/session/fetch/httpapi 并启动），不写业务逻辑，方便测试和后续加子命令。
 
 ### 3.3 可维护性原则：站点无关
 
@@ -118,8 +120,8 @@ deploy/
     Dockerfile
     docker-compose.yml
     entrypoint.sh
-  env/
-    xfetch-social.env.example
+  config/
+    xfetch-social.yaml.example
   scripts/
     healthcheck.sh
 ```
@@ -129,7 +131,7 @@ deploy/
 - Docker 镜像和 compose；
 - `xvfb-run` 启动参数；
 - `/opt/xfetch-social`、Chromium 路径、内存限制等机器配置；
-- 环境变量模板和真实 `.env` 的注入方式；
+- 配置模板和真实配置文件的注入方式；
 - 发布、回滚、健康检查脚本。
 
 ## 4. 运行模型
@@ -386,18 +388,36 @@ sequenceDiagram
 
 ## 7. 配置
 
-| 环境变量 | 默认值 | 说明 |
-|---|---|---|
-| `XFECTH_TOKEN` | 无 | Bearer token，必填 |
-| `XFECTH_MAX_SESSIONS` | `2` | 最大会话数 |
-| `XFECTH_MAX_CONCURRENCY` | `2` | 最大并发抓取数 |
-| `XFECTH_SESSION_IDLE_SECONDS` | `300` | 会话空闲回收时间 |
-| `XFECTH_CHROMIUM_PATH` | 自动查找 | 完整 Chromium 可执行文件路径 |
-| `XFECTH_USER_AGENT` | 当前桌面 UA | 默认 User-Agent |
-| `XFECTH_TIMEZONE` | `Asia/Shanghai` | 浏览器时区 |
-| `XFECTH_BIND_ADDR` | `:80` | HTTP 监听地址；Docker 镜像默认 `:8080` |
+服务通过启动参数 `-config <path>` 读取 YAML 配置文件，不使用环境变量。YAML 示例见 `deploy/config/xfetch-social.yaml.example`。
 
-环境变量名继续保留 `XFECTH_` 前缀，兼容现有部署 `.env`。
+```yaml
+token: change-me
+bind: ":8080"
+max_sessions: 2
+max_concurrency: 2
+session_idle_seconds: 300
+chromium_path: /usr/bin/chromium
+user_agent: "Mozilla/5.0 ... Chrome/131.0.0.0 Safari/537.36"
+timezone: "Asia/Shanghai"
+```
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `token` | 无 | Bearer token，必填 |
+| `bind` | `:80` | HTTP 监听地址；Docker 镜像示例为 `:8080` |
+| `max_sessions` | `2` | 最大会话数 |
+| `max_concurrency` | `2` | 最大并发抓取数 |
+| `session_idle_seconds` | `300` | 会话空闲回收时间 |
+| `chromium_path` | 自动查找 | 完整 Chromium 可执行文件路径 |
+| `user_agent` | 桌面 Chrome UA | 默认 User-Agent |
+| `timezone` | `Asia/Shanghai` | 浏览器时区 |
+
+配置加载规则：
+
+- 启动时一次性读取，校验必填字段和取值范围，校验失败直接退出；
+- 配置结构体只存在于 `internal/config`，其他包接收结构化配置，不自己读文件；
+- 配置文件挂载进容器，不通过环境变量传 token 或其他配置；
+- 真实配置文件不提交到仓库。
 
 ## 8. 安全与边界
 
@@ -428,7 +448,7 @@ deploy/
 镜像内固定 Go 二进制、完整 Chromium、Xvfb 和字体，启动入口：
 
 ```text
-tini -> xvfb-run -> /app/xfetch-social
+tini -> xvfb-run -> /app/xfetch-social -config /app/config.yaml
 ```
 
 compose 配置包含：
@@ -436,7 +456,7 @@ compose 配置包含：
 - `ports: "80:8080"`（容器内非 root 用户监听 8080）
 - `shm_size: 512m`
 - `mem_limit: 1200m`
-- `env_file: deploy/env/xfetch-social.env`
+- 挂载 `deploy/config/xfetch-social.yaml:/app/config.yaml:ro`
 - `restart: unless-stopped`
 - Docker HEALTHCHECK 调用容器内 `127.0.0.1:8080/healthz`
 

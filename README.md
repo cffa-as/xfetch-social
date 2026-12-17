@@ -47,17 +47,33 @@ Content-Type: application/json
 
 >`/v2/scrape` 的对外契约保持兼容，迁移自 `xfetch-lite`。
 
-## 环境变量
+## 配置
 
-| 变量 | 默认值 | 说明 |
+服务启动时通过 `-config <path>` 读取 YAML 配置文件，不使用环境变量。YAML 示例见 `deploy/config/xfetch-social.yaml.example`：
+
+```yaml
+token: change-me
+bind: ":8080"
+max_sessions: 2
+max_concurrency: 2
+session_idle_seconds: 300
+chromium_path: /usr/bin/chromium
+user_agent: "Mozilla/5.0 ... Chrome/131.0.0.0 Safari/537.36"
+timezone: "Asia/Shanghai"
+```
+
+| 字段 | 默认值 | 说明 |
 | --- | --- | --- |
-| `XFECTH_TOKEN` | 空 | Bearer token，必须设置 |
-| `XFECTH_MAX_SESSIONS` | `2` | 最大保留会话数 |
-| `XFECTH_MAX_CONCURRENCY` | `2` | 页面抓取并发上限 |
-| `XFECTH_SESSION_IDLE_SECONDS` | `300` | 会话空闲回收时间 |
-| `PLAYWRIGHT_BROWSERS_PATH` | 默认 Playwright 路径 | Chromium 安装目录 |
+| `token` | 无 | Bearer token，必填 |
+| `bind` | `:80` | HTTP 监听地址，Docker 镜像示例为 `:8080` |
+| `max_sessions` | `2` | 最大保留会话数 |
+| `max_concurrency` | `2` | 页面抓取并发上限 |
+| `session_idle_seconds` | `300` | 会话空闲回收时间 |
+| `chromium_path` | 自动查找 | 完整 Chromium 可执行文件路径 |
+| `user_agent` | 桌面 Chrome UA | 默认 User-Agent |
+| `timezone` | `Asia/Shanghai` | 浏览器时区 |
 
-> 环境变量名目前保留 `XFECTH_` 前缀以兼容现有部署。
+真实配置文件不提交到仓库。
 
 ## 部署
 
@@ -68,22 +84,22 @@ deploy/
   docker/Dockerfile
   docker/docker-compose.yml
   docker/entrypoint.sh
-  env/xfetch-social.env.example
+  config/xfetch-social.yaml.example
   scripts/healthcheck.sh
 ```
 
 构建并启动：
 
 ```bash
-cp deploy/env/xfetch-social.env.example deploy/env/xfetch-social.env
-# 编辑 deploy/env/xfetch-social.env，设置真实 XFECTH_TOKEN
+cp deploy/config/xfetch-social.yaml.example deploy/config/xfetch-social.yaml
+# 编辑 deploy/config/xfetch-social.yaml，设置真实 token
 
 docker compose -f deploy/docker/docker-compose.yml up -d --build
 ```
 
 容器内会启动 Xvfb 和完整 Chromium；默认端口 80，`shm_size=512m`，`mem_limit=1200m`。
 
-真实 `.env` 不提交到仓库。
+真实配置文件不提交到仓库。
 
 ## 已知边界
 

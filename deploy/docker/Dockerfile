@@ -27,8 +27,6 @@ RUN chmod +x /app/xfetch-social /app/entrypoint.sh \
     && chown -R app:app /app
 
 USER app
-ENV XFECTH_CHROMIUM_PATH=/usr/bin/chromium
-ENV XFECTH_BIND_ADDR=:8080
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
