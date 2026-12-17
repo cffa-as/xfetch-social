@@ -1,0 +1,627 @@
+# xfetch-social 架构设计
+
+![Status](https://img.shields.io/badge/status-implemented-brightgreen)
+[![Go](https://img.shields.io/badge/Go-1.18%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![Chromium](https://img.shields.io/badge/Browser-Chromium-4285F4?logo=googlechrome&logoColor=white)](https://www.chromium.org/)
+[![Docker](https://img.shields.io/badge/Deploy-Docker%20Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
+
+> **状态**：Go 版已实现；旧 Python 版已下线并从仓库移除，历史版本仍可通过 git 查看。
+>
+> 本文先说明数据流和边界，再说明接口、运行模型、配置与部署。
+
+## 1. 一页看懂
+
+一句话：**调用方通过 HTTP 提交 URL / Cookie / 动作，服务在隔离的 Chromium context 中打开页面，返回 HTML 或 Markdown。**
+
+```mermaid
+flowchart LR
+    Client[调用方] -->|POST /v2/scrape| HTTP[httpapi]
+    HTTP --> Fetch[fetch]
+    Fetch --> Session[session]
+    Fetch --> Browser[browser]
+    Fetch --> Action[action]
+    Fetch --> Blocked[blocked]
+    Fetch --> HTMLMD[htmlmd]
+    Session --> Browser
+    Browser --> Chromium[(Chromium / CDP)]
+    Chromium --> Target[目标站点]
+    Prom[Prometheus] -->|GET /metrics| HTTP
+    Ops[运维] -->|GET /status| HTTP
+```
+
+| 模块 | 职责 |
+|---|---|
+| `httpapi` | HTTP 路由、Bearer 鉴权、JSON 校验、metrics、当前任务状态 |
+| `fetch` | 抓取用例编排：导航、动作、输出格式、错误映射 |
+| `browser` | Chromium 生命周期、incognito context/page、CDP 设置与响应追踪 |
+| `session` | session 池、LRU 淘汰、空闲回收、并发名额、Cookie 注入 |
+| `action` | 白名单动作校验和执行 |
+| `blocked` | 通用登录墙/验证码/风控页识别 |
+| `htmlmd` | HTML → Markdown |
+
+核心约束：
+
+- 服务保持**站点无关**，站点差异留在调用方配置；
+- 每次新抓取使用独立 incognito context，请求结束或异常时释放；
+- 全局并发和 session 数量都有上限，超时按整个请求的总预算计算；
+- 日志、指标和状态接口不输出 token、Cookie、代理密码和 HTML 正文。
+
+## 2. 背景与目标
+
+`xfetch-social` 是 xfetch 的社媒浏览器变体，主要用于小红书、B 站、微博等社媒站点的 HTML 抓取。原 Python 版使用 FastAPI + Playwright，已下线；Go 版目标是把服务做成简单、可控的浏览器抓取单元。
+
+目标：
+
+- 单二进制部署，进程模型简单；
+- 保留 `/v2/scrape` 接口契约和客户端调用方式；
+- 保留完整 Chromium + Xvfb + 反自动化启动参数；
+- 支持 Cookie 注入、页面动作、会话复用、风控页识别和代理；
+- 低并发、内存可控、可观测、可回滚。
+
+非目标：
+
+- 不做账号注册、登录、验证码绕过；
+- 不承诺突破平台风控；
+- 不在服务中写站点专用分支、选择器或字段解析；
+- 不支持微信公众号账号搜索和认证主体获取（需要微信客户端会话，不属于普通网页抓取）；
+- 不把 xfetch 主仓和本服务合并发布。
+
+## 3. 技术选型
+
+使用 `github.com/go-rod/rod` 直接通过 Chrome DevTools Protocol 控制 Chromium。
+
+| 方案 | 结论 | 原因 |
+|---|---|---|
+| `go-rod/rod` | **已选** | 封装导航、Cookie、点击、输入、等待和 CDP 事件；单二进制，不依赖 Node/Playwright driver |
+| `chromedp` | 未选 | 同样直接 CDP，但动作、会话和等待的样板代码更多 |
+| `playwright-go` | 未选 | 仍需 Playwright driver 和浏览器安装流程 |
+| 原 Python 版 | 已下线 | 源码已从仓库移除；线上旧镜像可在观察期内用旧 tag 回滚 |
+
+## 4. 代码结构
+
+### 4.1 仓库布局
+
+```text
+xfetch-social/
+  cmd/
+    xfetch-social/
+      main.go                # 解析 -config、加载 YAML、组装依赖、启动 HTTP server
+  internal/
+    config/                  # YAML 配置读取、默认值、校验
+    fetch/                   # 抓取用例编排
+    browser/                 # Chromium 启动、incognito context、响应追踪
+    session/                 # session 池、并发限制、Cookie 注入
+    action/                  # Action 校验与执行
+    blocked/                 # 风控页识别
+    htmlmd/                  # HTML -> Markdown
+    httpapi/                 # 路由、鉴权、HTTP DTO、metrics、status
+  deploy/                    # Docker、文档、监控配置
+  docs/
+    api.md                   # 面向使用者 API 文档（docs 服务）
+    dev/
+      architecture.md        # 面向开发者架构文档
+      development.md         # 面向开发者开发与测试文档
+  e2e/                       # Python 搜索烟测
+  Makefile
+  go.mod / go.sum
+```
+
+依赖方向：
+
+```text
+httpapi -> fetch -> browser / session / action / blocked / htmlmd
+```
+
+约束：
+
+- `cmd/xfetch-social/main.go` 只做启动 wiring，不写业务逻辑；
+- `httpapi` 不直接操作浏览器，只调用 `fetch`；
+- `fetch` 不关心 HTTP 细节；
+- `browser` 封装 Chromium/CDP，后续替换实现不影响 HTTP 层；
+- `blocked` 和 `htmlmd` 保持纯函数，方便单测；
+- 只有确有多个实现时才抽接口，避免为了“架构感”堆 interface。
+
+### 4.2 站点无关原则
+
+`xfetch-social` 是**通用浏览器抓取服务**，不是社媒站点适配器集合。
+
+| 归属 | 内容 |
+|---|---|
+| `xfetch-social` 服务 | 浏览器启动、Cookie 注入、页面导航、动作执行、超时、session、通用错误映射、HTML/Markdown 输出 |
+| 调用方配置 | 站点 URL、查询词、Cookie、页面动作 `actions`、字段解析、站点专属验收 |
+
+具体约束：
+
+- 不写 `if site == "xiaohongshu"`、站点专用选择器或站点专用字段解析；
+- 站点差异通过请求参数表达：`url`、`cookie`、`headers`、`actions`、`timeout_ms`；
+- 新增站点优先验证能否用现有参数组合完成；缺少通用能力时再扩展 `/v2/scrape`；
+- `blocked` 只保留通用 HTTP 状态和通用验证文案，站点专属判断由调用方负责；
+- 站点配方变更不需要改服务代码或重新发版。
+
+> 可维护性的核心：**服务保持小而稳定，站点变化留在配置层。**
+
+### 4.3 部署目录
+
+```text
+deploy/
+  compose.yml               # 三个服务：xfetch-social、docs、monitoring
+  xfetch/
+    Dockerfile              # xfetch-social 镜像
+    entrypoint.sh
+  docs/
+    Dockerfile              # MkDocs 构建在线 API 文档 + nginx
+    mkdocs.yml
+  monitoring/
+    prometheus.yml.example  # Prometheus 抓取配置模板
+  config/
+    xfetch-social.yaml.example
+  scripts/
+    healthcheck.sh
+```
+
+部署目录只负责“怎么跑起来”，不包含浏览器操作逻辑；真实配置、token、Cookie、代理密码不提交到仓库。
+
+## 5. 运行模型
+
+### 5.1 浏览器生命周期
+
+- 进程启动：读取 YAML，校验 `token`，启动一个 Chromium 实例。
+- Docker 中由 `entrypoint.sh` 通过 `xvfb-run` 启动，Chromium 使用完整有头模式。
+- 一次性请求：创建独立 incognito context/page，请求结束关闭，避免 Cookie 互相污染。
+- `keep_session=true`：保留 context/page，返回 `session_id` 供后续请求复用。
+- 异常路径同样关闭 context/page，不能泄漏浏览器资源。
+- 进程退出：先停止接收新请求，等待在途请求短暂 drain，再关闭 session 和 Chromium。
+
+浏览器启动参数：
+
+```text
+--no-sandbox
+--disable-dev-shm-usage
+--disable-gpu
+--disable-blink-features=AutomationControlled
+```
+
+浏览器可执行文件通过 `chromium_path` 指定；未配置时自动查找常见 Chromium 命令。
+
+### 5.2 代理
+
+- 配置 `proxy.server` 后，Chromium 启动时传入 `--proxy-server`；
+- 配置 `proxy.bypass` 时传入 `--proxy-bypass-list`；
+- 配置 `proxy.username` / `proxy.password` 时，通过 CDP Fetch 鉴权事件响应代理 407；
+- `/v2/scrape` 的条件请求 HTTP 回退也复用同一代理配置；
+- 代理密码不进入日志和状态接口。
+
+### 5.3 并发与会话
+
+- `max_concurrency`：全局 semaphore，限制同时执行的页面抓取数；续用 `session_id` 和关闭 session 也占用名额。
+- `max_sessions`：最多保留的 session 数。
+- `session_idle_seconds`：空闲回收时间，后台定时清理。
+- session 保存 context/page、`last_used`、操作锁和活跃计数，不引入正式状态机。
+- 达到 `max_sessions` 时优先淘汰最久未使用的空闲 session；如果所有 session 都在执行中，返回 `503 retryable`，不关闭 active session。
+- 同一 session 的续操作串行执行；`close_session` 等待当前操作结束。
+
+### 5.4 健康检查与异常
+
+- 启动时 Chromium 启动失败：直接退出，由 Docker `restart: unless-stopped` 拉起。
+- 运行期 Chromium 崩溃：当前在途请求失败；无法恢复时进程退出，由 Docker 拉起，不在进程内做复杂 watchdog。
+- `/healthz` 保持简单，无鉴权，用于 Docker HEALTHCHECK：
+
+```json
+{
+  "ok": true,
+  "sessions": 0,
+  "max_sessions": 2
+}
+```
+
+## 6. HTTP API
+
+### 6.1 接口总览
+
+| 方法 | 路径 | 鉴权 | 用途 |
+|---|---|---|---|
+| `GET` | `/healthz` | 否 | 存活检查 |
+| `POST` | `/v2/scrape` | 是 | 抓取页面、执行动作、session 操作 |
+| `GET` | `/metrics` | 是 | Prometheus 指标 |
+| `GET` | `/status` | 是 | 当前任务和并发/session 状态 |
+
+除 `/healthz` 外，请求头都带：
+
+```http
+Authorization: Bearer <config.token>
+```
+
+### 6.2 `POST /v2/scrape`
+
+请求示例：
+
+```json
+{
+  "url": "https://www.xiaohongshu.com/search_result?keyword=AI%E5%AE%A2%E6%9C%8D",
+  "format": "html",
+  "cookie": "a1=...; web_session=...",
+  "headers": {
+    "If-None-Match": "..."
+  },
+  "actions": [
+    {"type": "click", "selector": "#user"},
+    {"type": "wait", "wait_for": "selector", "selector": ".user-list-item"}
+  ],
+  "keep_session": false,
+  "session_id": null,
+  "close_session": false,
+  "timeout_ms": 60000
+}
+```
+
+约束：
+
+- `url` 与 `session_id` 互斥；
+- `close_session` 必须带 `session_id`，不能和 `actions`、`keep_session` 同时使用；
+- `url` 只允许 `http` / `https`，并拒绝 loopback/private/link-local/metadata 地址；
+- `headers` 只允许 `If-None-Match`、`If-Modified-Since`；
+- `actions` 只允许白名单动作：`click`、`scroll`、`fill_page`、`enter`、`wait`；
+- `timeout_ms` 是**整个请求的总超时预算**，导航、Action、读取 HTML 共享剩余时间。
+
+成功响应：
+
+```json
+{
+  "success": true,
+  "status": 200,
+  "final_url": "https://...",
+  "headers": {
+    "etag": "...",
+    "last_modified": "...",
+    "content_type": "text/html"
+  },
+  "html": "...",
+  "markdown": null,
+  "not_modified": false,
+  "session_id": null
+}
+```
+
+字段语义：
+
+- `format=html`：返回 `html`，`markdown=null`；
+- `format=markdown`：返回 `markdown`，`html=null`；
+- `not_modified=true`：`html=null`，`markdown=null`；
+- `close_session=true`：
+
+```json
+{
+  "success": true,
+  "closed": true,
+  "session_id": "sess_xxx"
+}
+```
+
+错误响应：
+
+```json
+{
+  "success": false,
+  "error": {
+    "code": "blocked",
+    "message": "target page is blocked, login-required, or captcha",
+    "retryable": false,
+    "target_status": 403
+  },
+  "status": 403
+}
+```
+
+> `error.target_status` 与顶层 `status` 同时返回：前者用于新调用方，后者保持与 Python 版响应兼容。`retry_after_s` 仅在目标站点返回 `Retry-After` 时出现。
+
+错误码：
+
+| code | HTTP | 说明 |
+|---|---:|---|
+| `unauthorized` | 401 | Bearer token 缺失或错误 |
+| `bad_params` | 400 | 请求参数校验失败 |
+| `blocked` | 403 | 目标页被风控、验证码或登录墙拦截 |
+| `not_found` | 404 | 目标页 404/410 |
+| `rate_limited` | 429 | 目标站点限流，可能带 `retry_after_s` |
+| `session_not_found` | 404 | session 已过期或不存在 |
+| `retryable` | 502/504 | 网络超时、目标 5xx、导航失败、session 忙碌或并发等待超时 |
+| `internal_error` | 500 | 服务内部错误 |
+
+风控页识别忽略 `<script>`/`<style>` 内容，避免正常页面中的隐藏弹窗或前端 bundle 误判。
+
+### 6.3 `GET /metrics`
+
+需要 Bearer token，返回 Prometheus 文本格式：
+
+| 指标 | 类型 | 说明 |
+|---|---|---|
+| `xfetch_inflight_requests` | gauge | 当前处理中的 `/v2/scrape` 请求数 |
+| `xfetch_sessions` / `xfetch_max_sessions` | gauge | 当前 session 数和上限 |
+| `xfetch_concurrency_in_use` / `xfetch_max_concurrency` | gauge | 当前并发占用和上限 |
+| `xfetch_scrape_success_total` | counter | 抓取成功数 |
+| `xfetch_scrape_errors_total{code=...}` | counter | 按错误码统计的抓取失败数 |
+| `xfetch_http_requests_total{method,path,status}` | counter | HTTP 请求数 |
+| `xfetch_http_request_duration_seconds` | histogram | HTTP 请求耗时 |
+
+### 6.4 `GET /status`
+
+需要 Bearer token，返回当前正在处理的请求和会话/并发状态。只暴露 `request_id`、类型、目标 host、session_id 和耗时，不返回完整 URL、Cookie 或页面内容；任务结束后自动移除。
+
+```json
+{
+  "ok": true,
+  "inflight_count": 1,
+  "inflight": [
+    {
+      "request_id": "req_xxx",
+      "kind": "scrape_new",
+      "target_host": "example.com",
+      "started_at": "2026-12-17T03:30:00Z",
+      "elapsed_ms": 1234
+    }
+  ],
+  "sessions": 0,
+  "max_sessions": 2,
+  "concurrency_in_use": 1,
+  "max_concurrency": 2,
+  "now": "2026-12-17T03:30:01Z"
+}
+```
+
+`kind`：`scrape_new` / `session_continue` / `session_close`。
+
+## 7. 请求执行流程
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as HTTP Server
+    participant T as Session Manager
+    participant B as Browser Manager
+    participant P as Page/Action Runner
+    C->>S: POST /v2/scrape
+    S->>S: Bearer 鉴权 + JSON 校验 + 总超时 context
+    alt 带 session_id
+        S->>T: 取 session（占用并发名额）
+    else 新请求
+        S->>T: 获取并发名额
+        S->>B: 创建 incognito context/page
+    end
+    S->>P: 设置 UA/时区/视口/Cookie
+    P->>P: 导航 + 等待 load（受剩余超时约束）
+    P->>P: 执行 actions（受剩余超时约束）
+    P->>P: 获取 HTML + 风控检测 + Markdown 转换
+    alt keep_session
+        S->>T: 保存 session
+    else 一次性请求
+        S->>B: 关闭 context/page
+    end
+    S-->>C: JSON 响应
+```
+
+### 7.1 页面参数
+
+- 视口：`1365x900`
+- 语言：`zh-CN`
+- 时区：`Asia/Shanghai`
+- 默认 UA 来自 YAML `user_agent`；不在服务内按站点切换 UA。
+- 页面参数通过 per-context / per-page 的 CDP emulate 设置，不影响其他 session。
+
+### 7.2 Cookie 注入
+
+- 使用 `golang.org/x/net/publicsuffix` 推导可注册域，不硬编码二级后缀表；
+- 目标 host 为 IP 或 `localhost` 时，不设置 `domain`，按 URL 注入；
+- 目标为域名时按目标 scheme 设置 `secure`、`path=/`，按父域注入以适配跨子域登录态；
+- Cookie 只存在于目标请求的浏览器 context，不落盘、不打印日志。
+
+### 7.3 导航与响应追踪
+
+- 导航等待页面响应，受剩余总超时约束；随后尝试等待 `load`，最多 `min(剩余时间, 10s)`，失败不直接报错；
+- 监听 CDP document 响应，只取**主 frame**，避免 iframe 覆盖 `status` / `final_url` / `headers`；
+- Action 触发跳转后，用最新主 frame 响应更新状态；
+- 304 返回 `not_modified=true`，不返回 HTML/Markdown；
+- 读取主 frame 的 `documentElement.outerHTML`，失败短暂重试 8 次，最后回退到页面 HTML。
+
+### 7.4 页面内容与格式
+
+- `format=html`：返回主 frame 当前 DOM 的序列化 HTML；
+- `format=markdown`：使用 `github.com/JohannesKaufmann/html-to-markdown`（v1.6.0，CommonMark 规则）转换，封装在 `internal/htmlmd`；
+- JSON API 场景下 HTML 可能是 Chromium 的 `<pre>` 包装，调用方按 HTML 解析；当前不提供 raw 格式。
+
+### 7.5 页面边界
+
+- 只提取主 frame，不合并 iframe 内容；
+- 新 Tab/弹窗不自动切换，避免读到错误页面；
+- `beforeunload` / alert 弹窗自动接受；
+- 下载未做专门处理；
+- 超时或取消时关闭本请求创建的 page/context。
+
+### 7.6 Action 语义
+
+| Action | Go/rod 实现 |
+|---|---|
+| `click` | 定位元素并点击；点击后尝试等待 `domcontentloaded`，最多 `min(剩余时间, 10s)`，忽略等待错误 |
+| `scroll` | 有 selector 时滚动到元素可见；否则 `mouse.wheel(0, delta)`，`delta` 默认 `800` |
+| `fill_page` | 定位输入框，全选后填写 value |
+| `enter` | 发送 `key`，默认 `Enter`；随后尝试等待 `domcontentloaded`，最多 `min(剩余时间, 10s)` |
+| `wait selector` | 等待 selector 可见，带剩余超时 |
+| `wait response` | 监听 CDP 网络事件，等待响应 URL **包含** `action.value` 子串，带剩余超时；不做正则匹配，不按 method/status 过滤 |
+
+每个 Action 执行完成后固定等待 200ms。
+
+### 7.7 风控页识别
+
+保留通用判断维度，不写站点专用规则：
+
+- HTTP 状态码 401/403；
+- 最终 URL 命中登录/验证码 host；
+- HTML 去除 `<script>`/`<style>` 后命中验证码、安全验证、访问频繁、浏览器环境异常、请切换可靠网络等通用标记；
+- 命中返回 `403 blocked`，`retryable=false`。
+
+所有通用规则集中在 `internal/blocked`。未命中的站点由调用方根据 `status` / `html` 自行判断。
+
+## 8. 配置
+
+服务通过启动参数 `-config <path>` 读取 YAML，不使用环境变量。示例见 `deploy/config/xfetch-social.yaml.example`。
+
+```yaml
+token: change-me
+bind: ":8080"
+max_sessions: 2
+max_concurrency: 2
+session_idle_seconds: 300
+chromium_path: /usr/bin/chromium
+user_agent: "Mozilla/5.0 ... Chrome/131.0.0.0 Safari/537.36"
+timezone: "Asia/Shanghai"
+proxy:
+  server: ""
+  username: ""
+  password: ""
+  bypass: ""
+```
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `token` | 无 | Bearer token，必填 |
+| `bind` | `:80` | HTTP 监听地址；Docker 内示例为 `:8080` |
+| `max_sessions` | `2` | 最大会话数 |
+| `max_concurrency` | `2` | 最大并发抓取数 |
+| `session_idle_seconds` | `300` | 会话空闲回收时间 |
+| `chromium_path` | 自动查找 | 完整 Chromium 可执行文件路径 |
+| `user_agent` | 桌面 Chrome UA | 默认 User-Agent |
+| `timezone` | `Asia/Shanghai` | 浏览器时区 |
+| `proxy.server` | 空 | 可选，出站代理地址（`http` / `https` / `socks4` / `socks5`） |
+| `proxy.username` / `proxy.password` | 空 | 可选，代理认证凭据 |
+| `proxy.bypass` | 空 | 可选，Chromium 代理绕过列表 |
+
+配置加载规则：
+
+- 启动时一次性读取并校验，失败直接退出；
+- 配置结构体只存在于 `internal/config`，其他包接收结构化配置；
+- 配置文件挂载进容器，不通过环境变量传 token 或其他配置；
+- 真实配置文件不提交到仓库。
+
+## 9. 部署
+
+`deploy/compose.yml` 定义三个 Docker 服务：
+
+| 服务 | 端口 | 说明 |
+|---|---|---|
+| `xfetch-social` | `80:8080` | Go 二进制 + 完整 Chromium + Xvfb + 字体；`shm_size=512m`，`mem_limit=1200m` |
+| `docs` | `8081:80` | MkDocs 构建 `docs/api.md`（在线 API 文档），nginx 提供静态站点 |
+| `monitoring` | `9090:9090` | Prometheus，抓取 `xfetch-social:8080/metrics`，配置 Bearer token |
+
+启动入口：
+
+```text
+tini -> xvfb-run -> /app/xfetch-social -config /app/config.yaml
+```
+
+`xfetch-social` 挂载：
+
+```text
+deploy/config/xfetch-social.yaml -> /app/config.yaml:ro
+```
+
+监控抓取配置：
+
+```text
+deploy/monitoring/prometheus.yml -> /etc/prometheus/prometheus.yml:ro
+```
+
+Prometheus 的 `authorization.credentials` 需要和 `xfetch-social.yaml` 的 `token` 保持一致；数据保存在 `prometheus-data` volume 中。
+
+## 10. 日志与监控
+
+### 日志
+
+- 结构化 JSON 日志输出到 stdout，由 Docker 收集；
+- 记录 `request_id`、HTTP 状态、耗时、错误码、并发/session 计数；
+- 禁止输出 token、Cookie、代理密码和 HTML 正文。
+
+### 指标与状态
+
+- `GET /metrics`：Prometheus 指标，适合看聚合趋势和告警；
+- `GET /status`：当前处理中的任务明细和并发/session 状态，适合排查“现在在抓什么”；
+- 两个接口都需要 Bearer token；明细列表不放进 Prometheus label，避免高基数。
+
+## 11. 安全与边界
+
+- `/v2/scrape`、`/metrics`、`/status` 校验 Bearer token；请求体限制 1MB；
+- 不打印 token、Cookie、代理密码、HTML 正文；
+- 默认拒绝 loopback/private/link-local/metadata 目标地址；
+- Action 只支持白名单，不执行任意 JS；
+- Cookie 仅存在当前浏览器 context，不落盘。
+
+## 12. 测试
+
+### 单元测试
+
+```bash
+make lint
+make test
+```
+
+覆盖：
+
+- Cookie header 解析、publicsuffix 域名推导、IP/localhost 处理；
+- 请求参数校验；
+- 风控标记识别，包含正常页面隐藏登录弹窗不误报；
+- LRU session 淘汰、并发名额和空闲回收；
+- Header 白名单、SSRF 地址校验；
+- HTTP 鉴权、错误响应、metrics 和 status。
+
+### 浏览器集成验证
+
+在带 Chromium/Xvfb 的 Docker 环境中验证：
+
+- `/healthz`、`/v2/scrape` 抓取公开页面 HTML / Markdown；
+- `click`、`fill_page`、`enter`、`wait selector`、`wait response`；
+- `keep_session` 续操作和 `close_session`；
+- 并发请求不超 `max_concurrency`；
+- session 满且无空闲 session 时返回 503 `retryable`，不淘汰 active session；
+- 超时预算覆盖导航 + actions + HTML 读取；
+- 风控页返回 `403 blocked`。
+
+### E2E 搜索烟测
+
+独立目录 `e2e/`，Python 3 标准库脚本，不进入默认 `go test ./...`：
+
+```bash
+python3 e2e/search_smoke.py \
+  --base-url http://127.0.0.1 \
+  --config deploy/config/xfetch-social.yaml \
+  --weibo-cookie-file /path/to/weibo_cookie.txt
+```
+
+- 通过已启动服务的 `/v2/scrape` 验证 B 站用户/综合搜索、微博用户/内容搜索；
+- B 站不需要 Cookie；微博用例通过 `--weibo-cookie-file` 注入 Cookie，未提供时跳过；
+- 只记录用例名、状态码和解析数量，不打印 token、Cookie 和 HTML 正文。
+
+### 功能验收样本
+
+| 场景 | 输入 | 期望 |
+|---|---|---|
+| 小红书用户搜索 | 搜索页 URL + 企业 Cookie + click `#user` + wait `.user-list-item` | 返回 30 条账号卡片 HTML，含昵称、用户 ID、行业标签、企业认证图标 |
+| 小红书账号主页 | 主页 URL + Cookie | 返回 `basicInfo`、`desc`、`verifyInfo` 等 SSR 数据 |
+| B 站账号资料 | B 站用户页或公开 card 接口 | 能拿到昵称、`official_verify.desc` |
+| 微博账号页 | 微博账号页 URL + 登录态 Cookie（按需 actions） | 返回页面 HTML，能被调用方按微博页面结构解析 |
+| Session 复用 | 先 `keep_session=true`，再带 `session_id` 执行 click | 第二次请求复用同一页面/Cookie 状态 |
+| 失败场景 | 风控页、404、429、超时 | 返回对应错误码且不留下 session/浏览器资源 |
+
+## 13. 迁移与回滚
+
+1. Go 版先监听测试端口，例如 `:8081`；
+2. 通过单元测试和 `e2e/search_smoke.py` 搜索烟测；
+3. 构建新的 Docker 镜像并更新 compose 镜像 tag；
+4. 旧 Python 实现已从仓库移除，线上旧镜像停止后不再保留 Python 部署；
+5. 如需回滚，使用旧镜像 tag 重启容器；更早的 Python 源码可从 git 历史找回；
+6. 对外 API 不变，调用方无需改地址或 token。
+
+## 14. 已确认决策
+
+1. 使用 `go-rod/rod`，直接通过 CDP 控制完整 Chromium。
+2. 旧 Python 实现已下线并从仓库移除；如已部署旧镜像，观察期内仍可通过旧镜像 tag 回滚。
+3. E2E 测试单独放在 `e2e/` 目录，使用 Python 3 标准库脚本，不进入默认 `go test ./...`。
+4. 部署使用 `deploy/compose.yml` 的三个服务：`xfetch-social`、`docs`、`monitoring`。
+5. 文档分层：`README.md` 面向使用者，`docs/api.md` 面向使用者并由 docs 服务发布，`docs/dev/` 面向开发者。

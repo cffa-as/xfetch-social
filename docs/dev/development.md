@@ -1,0 +1,91 @@
+# 本地开发与测试
+
+[![Go](https://img.shields.io/badge/Go-1.18%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![E2E](https://img.shields.io/badge/E2E-Python%203-3776AB?logo=python&logoColor=white)](../../e2e/README.md)
+
+本文面向修改代码的开发者。接口使用说明见 [API 文档](../api.md)，架构设计见 [架构文档](architecture.md)。
+
+## 环境
+
+- Go 1.18+
+- 本机 Chromium，或通过 `chromium_path` 指定完整 Chromium
+- Linux 下需要 Xvfb 运行有头模式；也可以直接使用 `deploy/compose.yml` 构建 Docker 镜像
+- E2E 脚本只需要 Python 3 标准库
+
+## 代码结构
+
+```text
+cmd/xfetch-social/        # 程序入口
+internal/
+  config/                 # YAML 配置加载与校验
+  browser/                # Chromium 启动、incognito context/page、响应追踪
+  session/                # session 池、并发限制、Cookie 注入
+  action/                 # Action 校验与执行
+  blocked/                # 通用风控页识别
+  htmlmd/                 # HTML -> Markdown
+  fetch/                  # 抓取用例编排
+  httpapi/                # HTTP 路由、鉴权、metrics、status
+deploy/                   # Docker Compose、Dockerfile、配置模板
+docs/                     # 文档
+e2e/                      # E2E 搜索烟测
+```
+
+## 常用命令
+
+```bash
+make lint     # go vet ./...
+make test     # go test ./...
+make build    # 生成 bin/xfetch-social
+./bin/xfetch-social -config deploy/config/xfetch-social.yaml
+```
+
+## 单元测试
+
+当前单元测试覆盖：
+
+- 配置加载、默认值和代理配置校验；
+- 请求参数校验、Header 白名单、SSRF 地址校验；
+- Cookie header 解析、publicsuffix 父域推导、IP/localhost 处理；
+- 风控标记识别，包括正常页面隐藏登录弹窗不误报；
+- LRU session 淘汰、并发名额和空闲回收；
+- HTTP 鉴权、错误响应、metrics 和 status；
+- HTML → Markdown 转换。
+
+## 浏览器联调
+
+需要真实浏览器时，建议在带 Chromium/Xvfb 的 Docker 环境中进行，重点检查：
+
+- `/healthz`、`/v2/scrape` 抓取公开页面 HTML / Markdown；
+- `click`、`fill_page`、`enter`、`wait selector`、`wait response`；
+- `keep_session` 续操作和 `close_session`；
+- 并发请求不超 `max_concurrency`；
+- session 满且无空闲 session 时返回 `503 retryable`，不淘汰 active session；
+- 超时预算覆盖导航 + actions + HTML 读取；
+- 风控页返回 `403 blocked`。
+
+## E2E 搜索烟测
+
+E2E 依赖真实网络和站点 Cookie，独立放在 `e2e/`，不会进入默认 `go test ./...`：
+
+```bash
+python3 e2e/search_smoke.py \
+  --base-url http://127.0.0.1 \
+  --config deploy/config/xfetch-social.yaml \
+  --weibo-cookie-file /path/to/weibo_cookie.txt
+```
+
+参数和用例说明见 [`e2e/README.md`](../../e2e/README.md)。
+
+## 文档服务
+
+`deploy/docs/Dockerfile` 用 MkDocs Material 构建在线文档：
+
+- 在线文档服务只提供面向使用者的 API 文档：`docs/api.md` 构建为站点首页
+- README 和 `docs/dev/` 开发文档保留在仓库中，不进入在线文档服务
+
+## 修改约定
+
+- 服务保持站点无关，不在 Go 代码里增加站点分支或站点选择器；
+- 真实配置、token、Cookie、代理密码不提交到仓库；
+- 修改接口时同步更新 `docs/api.md` 和 README；
+- 修改部署配置时同步更新 `deploy/compose.yml`、README 和架构文档。

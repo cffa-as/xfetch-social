@@ -4,8 +4,7 @@ WORKDIR /build
 RUN pip install --no-cache-dir mkdocs==1.6.1 mkdocs-material==9.5.49
 
 COPY deploy/docs/mkdocs.yml ./mkdocs.yml
-COPY README.md ./docs/index.md
-COPY docs/architecture.md ./docs/architecture.md
+COPY docs/api.md ./docs/index.md
 
 RUN mkdocs build --site-dir /out
 
