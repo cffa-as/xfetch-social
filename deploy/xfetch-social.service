@@ -1,0 +1,15 @@
+[Unit]
+Description=xfetch-social browser fetch service
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/xfetch-social
+EnvironmentFile=/opt/xfetch-social/.env
+ExecStart=/usr/bin/xvfb-run -a -s "-screen 0 1365x900x24" /opt/xfetch-social/.venv/bin/uvicorn app:app --host 0.0.0.0 --port 80 --workers 1
+Restart=on-failure
+RestartSec=3
+MemoryMax=1200M
+
+[Install]
+WantedBy=multi-user.target
