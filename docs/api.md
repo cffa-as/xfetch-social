@@ -1,5 +1,7 @@
 # API 文档
 
+> 最近修改：2026-12-17
+
 ![API](https://img.shields.io/badge/API-HTTP%20JSON-0A66C2)
 ![Auth](https://img.shields.io/badge/Auth-Bearer-111?logo=jsonwebtokens&logoColor=white)
 
@@ -52,7 +54,7 @@ Content-Type: application/json
 | `close_session` | bool | 否 | `false` | 关闭 session，必须带 `session_id`，不能与 `actions`、`keep_session` 同时使用 |
 | `timeout_ms` | int | 否 | `60000` | 整个请求的总超时预算，范围 `1000`–`300000` |
 | `wait_ms` | int | 否 | `0` | 导航和页面动作完成后、读取内容前额外等待的毫秒数，范围 `0`–`30000`，计入 `timeout_ms` 总预算 |
-| `mode` | string | 否 | `auto` | 取页模式：`auto`、`browser`、`http`。`auto` 先尝试 HTTP，失败或空壳时升级浏览器；`http` 不启动 Chromium，且不能搭配 `actions`、`wait_ms`、`keep_session`、`session_id`、`close_session` |
+| `fetch_mode` | string | 否 | `auto` | 取页模式：`auto`、`browser`、`http`。`auto` 先尝试 HTTP，失败或空壳时升级浏览器；`http` 不启动 Chromium，且不能搭配 `actions`、`wait_ms`、`keep_session`、`session_id`、`close_session` |
 
 `url` 和 `session_id` 至少提供一个。
 
@@ -76,9 +78,10 @@ curl -X POST http://127.0.0.1/v1/scrape \
   "url": "https://www.xiaohongshu.com/search_result?keyword=AI%E5%AE%A2%E6%9C%8D",
   "format": "html",
   "cookie": "a1=...; web_session=...",
+  "fetch_mode": "browser",
   "actions": [
     {"type": "click", "selector": "#user"},
-    {"type": "wait", "wait_for": "selector", "selector": ".user-list-item"}
+    {"type": "wait_for_selector", "selector": ".user-list-item", "state": "visible"}
   ],
   "timeout_ms": 90000
 }
@@ -91,20 +94,23 @@ curl -X POST http://127.0.0.1/v1/scrape \
 | `type` | 字段 | 说明 |
 |---|---|---|
 | `click` | `selector` | 点击元素；点击后尝试等待 `domcontentloaded`，最多 10 秒 |
-| `scroll` | `selector` 或 `delta` | 有 `selector` 时滚动到元素可见；否则按 `delta` 滚动，默认 `800` |
-| `fill_page` | `selector`、`value` | 清空输入框并填写 `value` |
-| `enter` | 可选 `key` | 发送按键，默认 `Enter` |
-| `wait` | `wait_for` | `wait_for=selector` 需要 `selector`，等待元素可见；`wait_for=response` 需要 `value`，等待响应 URL 包含该子串 |
+| `fill` | `selector`、`value` | 等待输入框可见，全选后填写 `value` |
+| `press` | `key`，可选 `selector` | 发送按键；提供 `selector` 时先等待元素可见并聚焦，再发送按键 |
+| `scroll` | `selector` 或 `delta_y` | 有 `selector` 时滚动到元素可见；否则按 `delta_y` 垂直滚动，默认 `800` |
+| `wait_for_selector` | `selector`，可选 `state` | 等待元素状态：`visible`（默认）、`attached`、`hidden`、`detached` |
+| `wait_for_response` | `url_contains` | 等待响应 URL 包含指定子串；匹配从本次 `actions` 开始后收到的响应，避免快速响应漏匹配 |
+
+每个动作都可以带可选 `timeout_ms`（`1`–`300000`），单动作超时仍受请求总预算 `timeout_ms` 限制。每个动作完成后固定等待 200ms。
 
 动作示例：
 
 ```json
 [
-  {"type": "fill_page", "selector": "input.search-input", "value": "AI客服"},
-  {"type": "enter", "key": "Enter"},
-  {"type": "wait", "wait_for": "response", "value": "/api/search"},
-  {"type": "wait", "wait_for": "selector", "selector": ".result-item"},
-  {"type": "scroll", "delta": 800}
+  {"type": "fill", "selector": "input.search-input", "value": "AI客服"},
+  {"type": "press", "selector": "input.search-input", "key": "Enter"},
+  {"type": "wait_for_response", "url_contains": "/api/search"},
+  {"type": "wait_for_selector", "selector": ".result-item", "state": "visible"},
+  {"type": "scroll", "delta_y": 800}
 ]
 ```
 
@@ -196,7 +202,7 @@ curl -X POST http://127.0.0.1/v1/scrape \
 | `not_modified` | 条件请求命中 304 时为 `true` |
 | `session_id` | 保留或复用时返回 session ID，否则为 `null` |
 | `warnings` | 可选，非致命提示数组；`low_visible_content` 表示页面可见文本过少，可能是空壳；没有提示时不返回 |
-| `used_mode` | 实际执行的取页模式：`http` 或 `browser`；`mode=auto` 时用于判断是否发生浏览器升级 |
+| `used_mode` | 实际执行的取页模式：`http` 或 `browser`；`fetch_mode=auto` 时用于判断是否发生浏览器升级 |
 
 `close_session=true` 的响应：
 
@@ -251,7 +257,7 @@ curl -X POST http://127.0.0.1/v1/scrape \
 
 - **超时**：`timeout_ms` 是整个请求的总预算，导航、动作、`wait_ms` 和读取 HTML 共享剩余时间。
 - **渲染等待**：`wait_ms` 在导航和 `actions` 完成后、读取页面内容前额外等待，适合 JS 后渲染页面。
-- **取页模式**：`mode=auto`（默认）时，未使用 `actions`/`wait_ms`/session 的请求先用 HTTP GET 拉取原始 HTML；若 HTTP 成功返回非空壳页面则直接返回，若页面为空壳（可见文本少于 100 个非空白字符）、被风控拦截或网络层失败且仍有剩余超时，则自动升级为浏览器渲染。`404`/`410`、`429`、目标 `5xx`、响应过大、超时和非法重定向不会升级。显式 `mode=browser` 始终使用 Chromium；显式 `mode=http` 只走 HTTP，适合 SSR 页面和静态页面，会校验初始地址和重定向目标，响应体上限 10MB，不支持页面动作和 session。
+- **取页模式**：`fetch_mode=auto`（默认）时，未使用 `actions`/`wait_ms`/session 的请求先用 HTTP GET 拉取原始 HTML；若 HTTP 成功返回非空壳页面则直接返回，若页面为空壳（可见文本少于 100 个非空白字符）、被风控拦截或网络层失败且仍有剩余超时，则自动升级为浏览器渲染。`404`/`410`、`429`、目标 `5xx`、响应过大、超时和非法重定向不会升级。显式 `fetch_mode=browser` 始终使用 Chromium；显式 `fetch_mode=http` 只走 HTTP，适合 SSR 页面和静态页面，会校验初始地址和重定向目标，响应体上限 10MB，不支持页面动作和 session。默认选 `auto`：静态/SSR 页面省浏览器，动态页面又能自动兜底；已知是社媒或页面动作场景可显式传 `browser`。
 - **Cookie**：浏览器模式按可注册父域注入（例如 `www.xiaohongshu.com` 注入到 `.xiaohongshu.com`，IP 和 `localhost` 按 URL 注入）；HTTP 模式直接作为 `Cookie` 请求头发送。
 - **空内容提示**：浏览器模式渲染后可见文本或 HTTP 模式静态 HTML 可见文本少于 100 个非空白字符时，响应会带 `warnings: ["low_visible_content"]`，仍返回成功，由调用方决定是否重试或忽略。
 - **风控识别**：检查 401/403、登录/验证码 host，以及页面正文中的通用验证码/安全验证/访问频繁等文案；会忽略 `<script>` 和 `<style>`，避免正常页面误报。

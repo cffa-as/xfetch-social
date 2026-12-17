@@ -58,7 +58,7 @@ func TestScrapeAutoUsesHTTPWhenUsable(t *testing.T) {
 		t.Fatal(apiErr)
 	}
 	resp := got.(*ScrapeResponse)
-	if !resp.Success || resp.UsedMode != modeHTTP || resp.Warnings != nil {
+	if !resp.Success || resp.UsedMode != fetchModeHTTP || resp.Warnings != nil {
 		t.Fatalf("unexpected auto response: %+v", resp)
 	}
 }

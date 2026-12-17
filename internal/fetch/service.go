@@ -110,10 +110,10 @@ func (s *Service) Scrape(ctx context.Context, req Request) (interface{}, *APIErr
 	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, req.timeout())
 	defer cancel()
-	if req.Mode == modeHTTP {
+	if req.FetchMode == fetchModeHTTP {
 		return s.fetchHTTP(timeoutCtx, req)
 	}
-	if req.Mode == modeAuto && !req.needsBrowser() {
+	if req.FetchMode == fetchModeAuto && !req.needsBrowser() {
 		resp, apiErr := s.fetchHTTP(timeoutCtx, req)
 		if shouldFallbackToBrowser(timeoutCtx, resp, apiErr) {
 			return s.fetchBrowser(timeoutCtx, req)
@@ -189,12 +189,12 @@ func (s *Service) fetchNew(ctx context.Context, req Request) (interface{}, *APIE
 	}
 	if status == 304 {
 		resp := notModifiedResponse(finalURL, headers, nil)
-		resp.UsedMode = modeBrowser
+		resp.UsedMode = fetchModeBrowser
 		return resp, nil
 	}
 
 	if len(req.Actions) > 0 {
-		if err := action.Run(ctx, page.Rod(), req.Actions); err != nil {
+		if err := action.Run(ctx, page, req.Actions); err != nil {
 			return nil, actionError(err, ctx, "")
 		}
 		state = page.State()
@@ -230,7 +230,7 @@ func (s *Service) fetchNew(ctx context.Context, req Request) (interface{}, *APIE
 		Headers:     slimHeaders(headers),
 		NotModified: false,
 		SessionID:   nil,
-		UsedMode:    modeBrowser,
+		UsedMode:    fetchModeBrowser,
 	}
 	if req.Format == "html" {
 		h := html
@@ -301,7 +301,7 @@ func (s *Service) continueSession(ctx context.Context, req Request) (interface{}
 	}
 
 	if len(req.Actions) > 0 {
-		if err := action.Run(ctx, sess.Page.Rod(), req.Actions); err != nil {
+		if err := action.Run(ctx, sess.Page, req.Actions); err != nil {
 			return nil, actionError(err, ctx, req.SessionID)
 		}
 	}
@@ -321,7 +321,7 @@ func (s *Service) continueSession(ctx context.Context, req Request) (interface{}
 	sessionID := req.SessionID
 	if status == 304 {
 		resp := notModifiedResponse(finalURL, headers, &sessionID)
-		resp.UsedMode = modeBrowser
+		resp.UsedMode = fetchModeBrowser
 		return resp, nil
 	}
 
@@ -343,7 +343,7 @@ func (s *Service) continueSession(ctx context.Context, req Request) (interface{}
 		Headers:     slimHeaders(headers),
 		NotModified: false,
 		SessionID:   &sessionID,
-		UsedMode:    modeBrowser,
+		UsedMode:    fetchModeBrowser,
 	}
 	if req.Format == "html" {
 		h := html
@@ -386,7 +386,7 @@ func (s *Service) checkNotModified(ctx context.Context, req Request) (*ScrapeRes
 		}
 	}
 	respOut := notModifiedResponse(req.URL, headers, nil)
-	respOut.UsedMode = modeBrowser
+	respOut.UsedMode = fetchModeBrowser
 	return respOut, true
 }
 

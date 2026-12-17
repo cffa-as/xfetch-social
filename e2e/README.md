@@ -1,13 +1,15 @@
 # E2E 烟测
 
-[![Python](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+> 最近修改：2026-12-17
+
+[![Go](https://img.shields.io/badge/Go-1.18%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![API](https://img.shields.io/badge/API-%2Fv1%2Fscrape-blue)](../docs/dev/architecture.md#62-post-v1scrape)
 
 这个目录放依赖真实 Chromium、真实网络和站点 Cookie 的端到端测试，不进入默认 `go test ./...`。
 
 ## 覆盖范围
 
-`smoke.py` 通过已启动服务的 `POST /v1/scrape` 执行：
+`go run ./e2e` 通过已启动服务的 `POST /v1/scrape` 执行：
 
 | 用例 | 页面 / 场景 | 取页模式 | Cookie |
 |---|---|---|---|
@@ -17,11 +19,11 @@
 | `weibo-weibo` | `s.weibo.com/weibo?q=AI客服` | `browser` | 需要 |
 | `xiaohongshu-search` | 小红书搜索页，click `#user` + wait `.user-list-item` | `browser` | 需要 |
 | `company-example-http` | `example.com` HTML | `http` | 不需要 |
-| `company-example-auto` | `example.com` Markdown，默认模式 | `auto`（应使用 HTTP） | 不需要 |
+| `company-example-auto` | `example.com` Markdown，默认 `fetch_mode=auto` | `auto`（应使用 HTTP） | 不需要 |
 | `company-anthropic-pricing-auto` | `anthropic.com/pricing` 重定向到最终价格页 | `auto`（应使用 HTTP） | 不需要 |
 | `company-apple-browser` | `www.apple.com.cn` 首页 | `browser` | 不需要 |
 
-脚本只依赖 Python 3 标准库，不打印 token、Cookie 和 HTML 正文。
+命令只依赖 Go 标准库，不打印 token、Cookie 和 HTML 正文。
 
 ## 运行
 
@@ -38,7 +40,7 @@ docker compose -f deploy/compose.yml up -d --build
 执行烟测：
 
 ```bash
-python3 e2e/smoke.py \
+go run ./e2e \
   --base-url http://127.0.0.1 \
   --config deploy/config/xfetch-social.yaml \
   --weibo-cookie-file /path/to/weibo_cookie.txt \

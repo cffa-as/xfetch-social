@@ -102,7 +102,7 @@ xfetch-social/
     dev/
       architecture.md        # 面向开发者架构文档
       development.md         # 面向开发者开发与测试文档
-  e2e/                       # Python 搜索烟测
+  e2e/                       # Go 版 E2E 烟测命令
   Makefile
   go.mod / go.sum
 ```
@@ -194,7 +194,7 @@ deploy/
 - 配置 `proxy.server` 后，Chromium 启动时传入 `--proxy-server`；
 - 配置 `proxy.bypass` 时传入 `--proxy-bypass-list`；
 - 配置 `proxy.username` / `proxy.password` 时，通过 CDP Fetch 鉴权事件响应代理 407；
-- `/v1/scrape` 的条件请求 HTTP 回退和 `mode=http`/`auto` 的 HTTP 取页也复用同一代理配置；
+- `/v1/scrape` 的条件请求 HTTP 回退和 `fetch_mode=http`/`auto` 的 HTTP 取页也复用同一代理配置；
 - 代理密码不进入日志和状态接口。
 
 ### 5.3 并发与会话
@@ -253,14 +253,14 @@ Authorization: Bearer <config.token>
   },
   "actions": [
     {"type": "click", "selector": "#user"},
-    {"type": "wait", "wait_for": "selector", "selector": ".user-list-item"}
+    {"type": "wait_for_selector", "selector": ".user-list-item", "state": "visible"}
   ],
   "keep_session": false,
   "session_id": null,
   "close_session": false,
   "timeout_ms": 60000,
   "wait_ms": 0,
-  "mode": "auto"
+  "fetch_mode": "auto"
 }
 ```
 
@@ -270,10 +270,10 @@ Authorization: Bearer <config.token>
 - `close_session` 必须带 `session_id`，不能和 `actions`、`keep_session` 同时使用；
 - `url` 只允许 `http` / `https`，并拒绝 loopback/private/link-local/metadata 地址；
 - `headers` 只允许 `If-None-Match`、`If-Modified-Since`；
-- `actions` 只允许白名单动作：`click`、`scroll`、`fill_page`、`enter`、`wait`；
+- `actions` 只允许白名单动作：`click`、`fill`、`press`、`scroll`、`wait_for_selector`、`wait_for_response`；
 - `timeout_ms` 是**整个请求的总超时预算**，导航、Action、`wait_ms`、读取 HTML 共享剩余时间；
 - `wait_ms` 在导航和 Action 完成后、读取 HTML 前额外等待，范围 `0`–`30000`；
-- `mode=auto`（默认）时先 HTTP GET，遇到空壳页面（可见文本少于 100 个非空白字符）、风控拦截或网络层失败且超时预算尚余时升级浏览器；`mode=http` 时不启动 Chromium，直接 HTTP GET 获取原始 HTML；与 `actions`、`wait_ms`、`keep_session`、`session_id`、`close_session` 互斥，响应体上限 10MB，重定向目标同样做私网地址校验。
+- `fetch_mode=auto`（默认）时先 HTTP GET，遇到空壳页面（可见文本少于 100 个非空白字符）、风控拦截或网络层失败且超时预算尚余时升级浏览器；`fetch_mode=http` 时不启动 Chromium，直接 HTTP GET 获取原始 HTML；与 `actions`、`wait_ms`、`keep_session`、`session_id`、`close_session` 互斥，响应体上限 10MB，重定向目标同样做私网地址校验。
 
 成功响应：
 
@@ -457,11 +457,11 @@ sequenceDiagram
 | Action | Go/rod 实现 |
 |---|---|
 | `click` | 定位元素并点击；点击后尝试等待 `domcontentloaded`，最多 `min(剩余时间, 10s)`，忽略等待错误 |
-| `scroll` | 有 selector 时滚动到元素可见；否则 `mouse.wheel(0, delta)`，`delta` 默认 `800` |
-| `fill_page` | 定位输入框，全选后填写 value |
-| `enter` | 发送 `key`，默认 `Enter`；随后尝试等待 `domcontentloaded`，最多 `min(剩余时间, 10s)` |
-| `wait selector` | 等待 selector 可见，带剩余超时 |
-| `wait response` | 监听 CDP 网络事件，等待响应 URL **包含** `action.value` 子串，带剩余超时；不做正则匹配，不按 method/status 过滤 |
+| `fill` | 等待输入框可见，全选后填写 value |
+| `press` | 可选 selector 先等待元素可见并聚焦，再发送 `key`；随后尝试等待 `domcontentloaded`，最多 `min(剩余时间, 10s)` |
+| `scroll` | 有 selector 时滚动到元素可见；否则 `mouse.wheel(0, delta_y)`，`delta_y` 默认 `800` |
+| `wait_for_selector` | 等待 selector 的 `visible`/`attached`/`hidden`/`detached` 状态，默认 `visible` |
+| `wait_for_response` | 从页面创建开始记录 CDP 响应 URL；按本次 actions 开始时的索引匹配包含 `url_contains` 的响应，避免快速响应漏匹配 |
 
 每个 Action 执行完成后固定等待 200ms。
 
@@ -598,7 +598,7 @@ make test
 在带 Chromium/Xvfb 的 Docker 环境中验证：
 
 - `/healthz`、`/v1/scrape` 抓取公开页面 HTML / Markdown；
-- `click`、`fill_page`、`enter`、`wait selector`、`wait response`；
+- `click`、`fill`、`press`、`wait_for_selector`、`wait_for_response`；
 - `keep_session` 续操作和 `close_session`；
 - 并发请求不超 `max_concurrency`；
 - session 满且无空闲 session 时返回 503 `retryable`，不淘汰 active session；
@@ -607,10 +607,10 @@ make test
 
 ### E2E 烟测
 
-独立目录 `e2e/`，Python 3 标准库脚本，不进入默认 `go test ./...`：
+独立目录 `e2e/`，Go 命令程序，不进入默认 `go test ./...`：
 
 ```bash
-python3 e2e/smoke.py \
+go run ./e2e \
   --base-url http://127.0.0.1 \
   --config deploy/config/xfetch-social.yaml \
   --weibo-cookie-file /path/to/weibo_cookie.txt \
@@ -636,7 +636,7 @@ python3 e2e/smoke.py \
 ## 13. 迁移与回滚
 
 1. Go 版先监听测试端口，例如 `:8081`；
-2. 通过单元测试和 `e2e/smoke.py` 端到端烟测；
+2. 通过单元测试和 `go run ./e2e ...` 端到端烟测；
 3. 构建新的 Docker 镜像并更新 compose 镜像 tag；
 4. 旧 Python 实现已从仓库移除，线上旧镜像停止后不再保留 Python 部署；
 5. 如需回滚，使用旧镜像 tag 重启容器；更早的 Python 源码可从 git 历史找回；
@@ -646,6 +646,6 @@ python3 e2e/smoke.py \
 
 1. 使用 `go-rod/rod`，直接通过 CDP 控制完整 Chromium。
 2. 旧 Python 实现已下线并从仓库移除；如已部署旧镜像，观察期内仍可通过旧镜像 tag 回滚。
-3. E2E 测试单独放在 `e2e/` 目录，使用 Python 3 标准库脚本，不进入默认 `go test ./...`。
+3. E2E 测试单独放在 `e2e/` 目录，使用 Go 命令程序，不进入默认 `go test ./...`。
 4. 部署使用 `deploy/compose.yml` 的三个功能模块：抓取（`xfetch-social`）、文档（`docs`）、监控（`prometheus` + `grafana`）。
 5. 文档分层：`README.md` 面向使用者，`docs/openapi.yaml` + Scalar 在线 API 文档面向使用者，`docs/api.md` 是 Markdown 版 API 说明，`docs/dev/` 面向开发者。

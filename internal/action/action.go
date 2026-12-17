@@ -13,55 +13,81 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 )
 
-const actionSettleDelay = 200 * time.Millisecond
+const (
+	actionSettleDelay  = 200 * time.Millisecond
+	maxActionTimeoutMs = 300000
+)
+
+// Page is the browser page API required by actions.
+type Page interface {
+	Rod() *rod.Page
+	ResponseIndex() int
+	WaitForResponse(ctx context.Context, urlContains string, from int) error
+}
 
 // Action is one page action from a /v1/scrape request.
 type Action struct {
-	Type     string  `json:"type"`
-	Selector *string `json:"selector,omitempty"`
-	Value    *string `json:"value,omitempty"`
-	Key      *string `json:"key,omitempty"`
-	Delta    *int    `json:"delta,omitempty"`
-	WaitFor  *string `json:"wait_for,omitempty"`
+	Type        string  `json:"type"`
+	Selector    *string `json:"selector,omitempty"`
+	Value       *string `json:"value,omitempty"`
+	Key         *string `json:"key,omitempty"`
+	DeltaY      *int    `json:"delta_y,omitempty"`
+	State       *string `json:"state,omitempty"`
+	URLContains *string `json:"url_contains,omitempty"`
+	TimeoutMs   *int    `json:"timeout_ms,omitempty"`
 }
 
 // Validate checks that an action is in the whitelist and has required fields.
 func Validate(a Action) error {
+	if a.TimeoutMs != nil && (*a.TimeoutMs < 1 || *a.TimeoutMs > maxActionTimeoutMs) {
+		return fmt.Errorf("timeout_ms must be between 1 and %d", maxActionTimeoutMs)
+	}
 	switch a.Type {
 	case "click":
 		if !nonEmpty(a.Selector) {
 			return errors.New("click requires selector")
 		}
-	case "scroll":
-		if !nonEmpty(a.Selector) && (a.Delta == nil || *a.Delta == 0) {
-			return errors.New("scroll requires selector or delta")
-		}
-	case "fill_page":
+	case "fill":
 		if !nonEmpty(a.Selector) || a.Value == nil {
-			return errors.New("fill_page requires selector and value")
+			return errors.New("fill requires selector and value")
 		}
-	case "enter":
-		// key is optional and defaults to Enter.
-	case "wait":
-		if a.WaitFor == nil || *a.WaitFor == "" {
-			return errors.New("wait requires wait_for")
+	case "press":
+		if !nonEmpty(a.Key) {
+			return errors.New("press requires key")
 		}
-		switch *a.WaitFor {
-		case "response":
-			if !nonEmpty(a.Value) {
-				return errors.New("wait response requires value")
+		if _, err := keyForName(*a.Key); err != nil {
+			return err
+		}
+	case "scroll":
+		if !nonEmpty(a.Selector) && (a.DeltaY == nil || *a.DeltaY == 0) {
+			return errors.New("scroll requires selector or delta_y")
+		}
+	case "wait_for_selector":
+		if !nonEmpty(a.Selector) {
+			return errors.New("wait_for_selector requires selector")
+		}
+		if a.State != nil && *a.State != "" {
+			if err := validateWaitState(*a.State); err != nil {
+				return err
 			}
-		case "selector":
-			if !nonEmpty(a.Selector) {
-				return errors.New("wait selector requires selector")
-			}
-		default:
-			return errors.New("wait wait_for must be selector or response")
+		}
+	case "wait_for_response":
+		if !nonEmpty(a.URLContains) {
+			return errors.New("wait_for_response requires url_contains")
 		}
 	default:
 		return fmt.Errorf("unsupported action type: %s", a.Type)
 	}
 	return nil
+}
+
+func validateWaitState(state string) error {
+	switch state {
+	case "visible", "attached", "hidden", "detached":
+		return nil
+	default:
+		return errors.New("wait_for_selector state must be visible, attached, hidden or detached")
+	}
 }
 
 // ValidateAll validates every action in order.
@@ -75,12 +101,22 @@ func ValidateAll(actions []Action) error {
 }
 
 // Run executes actions sequentially under ctx's deadline. Each action waits 200ms afterwards.
-func Run(ctx context.Context, page *rod.Page, actions []Action) error {
+func Run(ctx context.Context, page Page, actions []Action) error {
+	responseStart := page.ResponseIndex()
 	for i, a := range actions {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := runOne(ctx, page, a); err != nil {
+		actionCtx := ctx
+		var cancel context.CancelFunc
+		if a.TimeoutMs != nil {
+			actionCtx, cancel = context.WithTimeout(ctx, time.Duration(*a.TimeoutMs)*time.Millisecond)
+		}
+		err := runOne(actionCtx, page, a, responseStart)
+		if cancel != nil {
+			cancel()
+		}
+		if err != nil {
 			return fmt.Errorf("actions[%d] (%s): %w", i, a.Type, err)
 		}
 		if err := sleepCtx(ctx, actionSettleDelay); err != nil {
@@ -90,8 +126,8 @@ func Run(ctx context.Context, page *rod.Page, actions []Action) error {
 	return nil
 }
 
-func runOne(ctx context.Context, page *rod.Page, a Action) error {
-	p := page.Context(ctx)
+func runOne(ctx context.Context, page Page, a Action, responseStart int) error {
+	p := page.Rod().Context(ctx)
 	switch a.Type {
 	case "click":
 		el, err := p.Element(*a.Selector)
@@ -105,7 +141,7 @@ func runOne(ctx context.Context, page *rod.Page, a Action) error {
 		if err := el.Click(proto.InputMouseButtonLeft, 1); err != nil {
 			return err
 		}
-		waitLoadBestEffort(ctx, page)
+		waitLoadBestEffort(ctx, page.Rod())
 		return nil
 
 	case "scroll":
@@ -117,57 +153,87 @@ func runOne(ctx context.Context, page *rod.Page, a Action) error {
 			return el.Context(ctx).ScrollIntoView()
 		}
 		delta := 800
-		if a.Delta != nil {
-			delta = *a.Delta
+		if a.DeltaY != nil {
+			delta = *a.DeltaY
 		}
 		return p.Mouse.Scroll(0, float64(delta), 1)
 
-	case "fill_page":
+	case "fill":
 		el, err := p.Element(*a.Selector)
 		if err != nil {
 			return err
 		}
 		el = el.Context(ctx)
+		if err := el.WaitVisible(); err != nil {
+			return err
+		}
 		if err := el.SelectAllText(); err != nil {
 			return err
 		}
 		return el.Input(deref(a.Value))
 
-	case "enter":
-		key := "Enter"
-		if nonEmpty(a.Key) {
-			key = *a.Key
+	case "press":
+		if nonEmpty(a.Selector) {
+			el, err := p.Element(*a.Selector)
+			if err != nil {
+				return err
+			}
+			el = el.Context(ctx)
+			if err := el.WaitVisible(); err != nil {
+				return err
+			}
+			if err := el.Focus(); err != nil {
+				return err
+			}
 		}
-		k, err := keyForName(key)
+		k, err := keyForName(*a.Key)
 		if err != nil {
 			return err
 		}
 		if err := p.Keyboard.Type(k); err != nil {
 			return err
 		}
-		waitLoadBestEffort(ctx, page)
+		waitLoadBestEffort(ctx, page.Rod())
 		return nil
 
-	case "wait":
-		if *a.WaitFor == "selector" {
-			el, err := p.Element(*a.Selector)
-			if err != nil {
-				return err
-			}
-			return el.Context(ctx).WaitVisible()
+	case "wait_for_selector":
+		state := "visible"
+		if nonEmpty(a.State) {
+			state = *a.State
 		}
-		needle := *a.Value
-		wait := p.EachEvent(func(e *proto.NetworkResponseReceived) bool {
-			return e.Response != nil && strings.Contains(e.Response.URL, needle)
-		})
-		wait()
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		return nil
+		return waitSelectorState(ctx, p, *a.Selector, state)
+
+	case "wait_for_response":
+		return page.WaitForResponse(ctx, *a.URLContains, responseStart)
 
 	default:
 		return fmt.Errorf("unsupported action type: %s", a.Type)
+	}
+}
+
+func waitSelectorState(ctx context.Context, p *rod.Page, selector, state string) error {
+	switch state {
+	case "visible":
+		el, err := p.Element(selector)
+		if err != nil {
+			return err
+		}
+		return el.Context(ctx).WaitVisible()
+	case "attached":
+		_, err := p.Element(selector)
+		return err
+	case "hidden":
+		return p.Wait(rod.Eval(`(selector) => {
+			const el = document.querySelector(selector);
+			if (!el) return true;
+			const style = window.getComputedStyle(el);
+			return el.hidden || style.display === 'none' || style.visibility === 'hidden' ||
+				!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+		}`, selector))
+	case "detached":
+		return p.Wait(rod.Eval(`(selector) => !document.querySelector(selector)`, selector))
+	default:
+		return fmt.Errorf("unsupported wait_for_selector state: %s", state)
 	}
 }
 

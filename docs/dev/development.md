@@ -1,7 +1,9 @@
 # 本地开发与测试
 
+> 最近修改：2026-12-17
+
 [![Go](https://img.shields.io/badge/Go-1.18%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
-[![E2E](https://img.shields.io/badge/E2E-Python%203-3776AB?logo=python&logoColor=white)](../../e2e/README.md)
+[![E2E](https://img.shields.io/badge/E2E-Go-00ADD8?logo=go&logoColor=white)](../../e2e/README.md)
 
 本文面向修改代码的开发者。接口使用说明见 [API 文档](../api.md)，架构设计见 [架构文档](architecture.md)。
 
@@ -10,7 +12,7 @@
 - Go 1.18+
 - 本机 Chromium，或通过 `chromium_path` 指定完整 Chromium
 - Linux 下需要 Xvfb 运行有头模式；也可以直接使用 `deploy/compose.yml` 构建 Docker 镜像
-- E2E 脚本只需要 Python 3 标准库
+- E2E 命令使用 Go，不需要 Python 环境
 
 ## 代码结构
 
@@ -27,7 +29,7 @@ internal/
   httpapi/                # HTTP 路由、鉴权、metrics、status
 deploy/                   # Docker Compose、Dockerfile、配置模板
 docs/                     # 文档
-e2e/                      # E2E 搜索烟测
+e2e/                      # Go 版 E2E 烟测命令
 ```
 
 ## 常用命令
@@ -56,7 +58,7 @@ make build    # 生成 bin/xfetch-social
 需要真实浏览器时，建议在带 Chromium/Xvfb 的 Docker 环境中进行，重点检查：
 
 - `/healthz`、`/v1/scrape` 抓取公开页面 HTML / Markdown；
-- `click`、`fill_page`、`enter`、`wait selector`、`wait response`；
+- `click`、`fill`、`press`、`wait_for_selector`、`wait_for_response`；
 - `keep_session` 续操作和 `close_session`；
 - 并发请求不超 `max_concurrency`；
 - session 满且无空闲 session 时返回 `503 retryable`，不淘汰 active session；
@@ -68,7 +70,7 @@ make build    # 生成 bin/xfetch-social
 E2E 依赖真实网络和站点 Cookie，独立放在 `e2e/`，不会进入默认 `go test ./...`：
 
 ```bash
-python3 e2e/smoke.py \
+go run ./e2e \
   --base-url http://127.0.0.1 \
   --config deploy/config/xfetch-social.yaml \
   --weibo-cookie-file /path/to/weibo_cookie.txt \

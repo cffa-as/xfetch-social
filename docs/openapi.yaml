@@ -5,7 +5,9 @@ info:
   description: 'xfetch-social 面向社媒与动态网页的浏览器抓取服务，支持页面渲染、Cookie 注入、页面动作和会话复用。
 
 
-    所有接口使用 `Authorization: Bearer <token>` 认证。'
+    所有接口使用 `Authorization: Bearer <token>` 认证。
+
+    最近修改：2026-12-17。'
 servers:
 - url: /
   description: 当前部署地址
@@ -38,7 +40,7 @@ paths:
 
         - `wait_ms` 在导航和页面动作完成后、读取内容前额外等待，计入 `timeout_ms` 总预算
 
-        - `mode` 默认为 `auto`：先尝试 HTTP，遇空壳页面、风控拦截或网络层失败时自动升级浏览器；`mode=http` 时不启动浏览器，不能与 `actions`、`wait_ms`、`keep_session`、`session_id`、`close_session` 同时使用
+        - `fetch_mode` 默认为 `auto`：先尝试 HTTP，遇空壳页面、风控拦截或网络层失败时自动升级浏览器；`fetch_mode=http` 时不启动浏览器，不能与 `actions`、`wait_ms`、`keep_session`、`session_id`、`close_session` 同时使用
 
         - 目标地址不能是 localhost、私网、回环、链路本地或云元数据地址
 
@@ -52,6 +54,7 @@ paths:
             example:
               url: https://example.com
               format: html
+              fetch_mode: auto
               timeout_ms: 60000
       responses:
         '200':
@@ -174,37 +177,48 @@ components:
       type: object
       required:
       - type
-      description: 页面动作。每个动作完成后固定等待 200ms。
+      description: 页面动作。每个动作完成后固定等待 200ms，可按需给单个动作设置 timeout_ms。
       properties:
         type:
           type: string
           enum:
           - click
+          - fill
+          - press
           - scroll
-          - fill_page
-          - enter
-          - wait
+          - wait_for_selector
+          - wait_for_response
           description: 动作类型
         selector:
           type: string
-          description: CSS 选择器；click 必填，scroll 二选一，fill_page 必填，wait selector 必填
+          description: CSS 选择器；click、fill、wait_for_selector 必填；scroll 可选；press 可选，填写后先聚焦元素再按键
         value:
           type: string
-          description: fill_page 的输入值；wait response 时是响应 URL 必须包含的子串
+          description: fill 的输入值
         key:
           type: string
-          default: Enter
-          description: enter 动作发送的按键名
-        delta:
+          description: press 发送的按键名，如 Enter、Escape、Tab、ArrowDown 或单个字符
+        delta_y:
           type: integer
           default: 800
-          description: scroll 没有 selector 时的滚动距离
-        wait_for:
+          description: scroll 没有 selector 时的垂直滚动距离，正数向下
+        state:
           type: string
           enum:
-          - selector
-          - response
-          description: wait 动作的等待目标
+          - visible
+          - attached
+          - hidden
+          - detached
+          default: visible
+          description: wait_for_selector 的等待状态
+        url_contains:
+          type: string
+          description: wait_for_response 等待的响应 URL 子串；会匹配本次 actions 开始后已收到的响应
+        timeout_ms:
+          type: integer
+          minimum: 1
+          maximum: 300000
+          description: 单个动作的超时时间；仍受请求 timeout_ms 总预算限制
     ScrapeRequest:
       type: object
       additionalProperties: false
@@ -256,7 +270,7 @@ components:
           maximum: 30000
           default: 0
           description: 导航和页面动作完成后、读取内容前额外等待的毫秒数，计入 timeout_ms 总预算
-        mode:
+        fetch_mode:
           type: string
           enum:
           - auto
@@ -316,7 +330,7 @@ components:
           enum:
           - http
           - browser
-          description: 实际执行的取页模式；mode=auto 时用于判断是否发生浏览器升级
+          description: 实际执行的取页模式；fetch_mode=auto 时用于判断是否发生浏览器升级
     CloseResponse:
       type: object
       description: 关闭会话成功时的响应

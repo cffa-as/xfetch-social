@@ -19,7 +19,7 @@ func TestValidateRequest(t *testing.T) {
 		if apiErr := r.Validate(context.Background()); apiErr != nil {
 			t.Fatal(apiErr)
 		}
-		if r.Format != "markdown" || r.timeoutMs() != 60000 || r.Mode != modeAuto {
+		if r.Format != "markdown" || r.timeoutMs() != 60000 || r.FetchMode != fetchModeAuto {
 			t.Fatalf("unexpected defaults: %+v", r)
 		}
 	})
@@ -31,7 +31,7 @@ func TestValidateRequest(t *testing.T) {
 		{"missing url and session", Request{}},
 		{"mixed url and session", Request{URL: "https://example.com", SessionID: "sess_x"}},
 		{"close without session", Request{URL: "https://example.com", CloseSession: true}},
-		{"close with actions", Request{SessionID: "sess_x", CloseSession: true, Actions: []action.Action{{Type: "enter"}}}},
+		{"close with actions", Request{SessionID: "sess_x", CloseSession: true, Actions: []action.Action{{Type: "press", Key: strPtr("Enter")}}}},
 		{"close with keep", Request{SessionID: "sess_x", CloseSession: true, KeepSession: true}},
 		{"bad scheme", Request{URL: "ftp://example.com"}},
 		{"loopback", Request{URL: "http://127.0.0.1/"}},
@@ -44,11 +44,11 @@ func TestValidateRequest(t *testing.T) {
 		{"timeout too large", Request{URL: "https://example.com", TimeoutMs: intPtr(300001)}},
 		{"wait_ms negative", Request{URL: "https://example.com", WaitMs: -1}},
 		{"wait_ms too large", Request{URL: "https://example.com", WaitMs: 30001}},
-		{"bad mode", Request{URL: "https://example.com", Mode: "js"}},
-		{"http mode with wait_ms", Request{URL: "https://example.com", Mode: modeHTTP, WaitMs: 1000}},
-		{"http mode with actions", Request{URL: "https://example.com", Mode: modeHTTP, Actions: []action.Action{{Type: "enter"}}}},
-		{"http mode with keep_session", Request{URL: "https://example.com", Mode: modeHTTP, KeepSession: true}},
-		{"http mode with session", Request{SessionID: "sess_x", Mode: modeHTTP}},
+		{"bad mode", Request{URL: "https://example.com", FetchMode: "js"}},
+		{"http mode with wait_ms", Request{URL: "https://example.com", FetchMode: fetchModeHTTP, WaitMs: 1000}},
+		{"http mode with actions", Request{URL: "https://example.com", FetchMode: fetchModeHTTP, Actions: []action.Action{{Type: "press", Key: strPtr("Enter")}}}},
+		{"http mode with keep_session", Request{URL: "https://example.com", FetchMode: fetchModeHTTP, KeepSession: true}},
+		{"http mode with session", Request{SessionID: "sess_x", FetchMode: fetchModeHTTP}},
 		{"bad action", Request{URL: "https://example.com", Actions: []action.Action{{Type: "click"}}}},
 	}
 	for _, tc := range bad {
@@ -130,25 +130,25 @@ func TestContentWarning(t *testing.T) {
 
 func TestValidateAllowsModes(t *testing.T) {
 	r := Request{
-		URL:    "https://example.com/page",
-		Format: "html",
-		Cookie: "a=1",
-		Mode:   modeHTTP,
+		URL:       "https://example.com/page",
+		Format:    "html",
+		Cookie:    "a=1",
+		FetchMode: fetchModeHTTP,
 	}
 	if apiErr := r.Validate(context.Background()); apiErr != nil {
 		t.Fatal(apiErr)
 	}
-	if r.Mode != modeHTTP || r.needsBrowser() {
+	if r.FetchMode != fetchModeHTTP || r.needsBrowser() {
 		t.Fatalf("unexpected http request: %+v", r)
 	}
 	defaultReq := Request{URL: "https://example.com/page"}
 	if apiErr := defaultReq.Validate(context.Background()); apiErr != nil {
 		t.Fatal(apiErr)
 	}
-	if defaultReq.Mode != modeAuto || defaultReq.needsBrowser() {
+	if defaultReq.FetchMode != fetchModeAuto || defaultReq.needsBrowser() {
 		t.Fatalf("unexpected default request: %+v", defaultReq)
 	}
-	autoBrowser := Request{URL: "https://example.com/page", Mode: modeAuto, WaitMs: 100}
+	autoBrowser := Request{URL: "https://example.com/page", FetchMode: fetchModeAuto, WaitMs: 100}
 	if apiErr := autoBrowser.Validate(context.Background()); apiErr != nil {
 		t.Fatal(apiErr)
 	}

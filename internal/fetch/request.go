@@ -18,9 +18,9 @@ const (
 	maxTimeoutMs     = 300000
 	maxWaitMs        = 30000
 
-	modeAuto    = "auto"
-	modeBrowser = "browser"
-	modeHTTP    = "http"
+	fetchModeAuto    = "auto"
+	fetchModeBrowser = "browser"
+	fetchModeHTTP    = "http"
 )
 
 // Request is the JSON request body for POST /v1/scrape.
@@ -35,7 +35,7 @@ type Request struct {
 	CloseSession bool              `json:"close_session,omitempty"`
 	TimeoutMs    *int              `json:"timeout_ms,omitempty"`
 	WaitMs       int               `json:"wait_ms,omitempty"`
-	Mode         string            `json:"mode,omitempty"`
+	FetchMode    string            `json:"fetch_mode,omitempty"`
 }
 
 func (r *Request) needsBrowser() bool {
@@ -61,13 +61,13 @@ func (r *Request) Validate(ctx context.Context) *APIError {
 	if r.Format != "html" && r.Format != "markdown" {
 		return badParams("format must be html or markdown")
 	}
-	if r.Mode == "" {
-		r.Mode = modeAuto
+	if r.FetchMode == "" {
+		r.FetchMode = fetchModeAuto
 	}
-	switch r.Mode {
-	case modeAuto, modeBrowser, modeHTTP:
+	switch r.FetchMode {
+	case fetchModeAuto, fetchModeBrowser, fetchModeHTTP:
 	default:
-		return badParams("mode must be auto, browser or http")
+		return badParams("fetch_mode must be auto, browser or http")
 	}
 	if r.TimeoutMs != nil {
 		ms := *r.TimeoutMs
@@ -78,7 +78,7 @@ func (r *Request) Validate(ctx context.Context) *APIError {
 	if r.WaitMs < 0 || r.WaitMs > maxWaitMs {
 		return badParams(fmt.Sprintf("wait_ms must be between 0 and %d", maxWaitMs))
 	}
-	if r.Mode == modeHTTP {
+	if r.FetchMode == fetchModeHTTP {
 		if r.WaitMs > 0 {
 			return badParams("wait_ms requires browser rendering")
 		}

@@ -67,7 +67,7 @@ func (s *Service) fetchHTTP(ctx context.Context, req Request) (interface{}, *API
 	}
 	if resp.StatusCode == http.StatusNotModified {
 		out := notModifiedResponse(finalURL, headers, nil)
-		out.UsedMode = modeHTTP
+		out.UsedMode = fetchModeHTTP
 		return out, nil
 	}
 
@@ -107,7 +107,7 @@ func (s *Service) fetchHTTP(ctx context.Context, req Request) (interface{}, *API
 		Headers:     slimHeaders(headers),
 		NotModified: false,
 		SessionID:   nil,
-		UsedMode:    modeHTTP,
+		UsedMode:    fetchModeHTTP,
 	}
 	n := staticVisibleTextLen(html)
 	hasMarkup := hasHTMLMarkup(html)

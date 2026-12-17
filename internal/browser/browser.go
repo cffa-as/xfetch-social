@@ -143,8 +143,9 @@ type Page struct {
 	proxyPassword string
 	proxyAuth     bool
 
-	mu    sync.RWMutex
-	state State
+	mu        sync.RWMutex
+	state     State
+	responses []string
 
 	closeOnce sync.Once
 	closeErr  error
@@ -263,18 +264,20 @@ func (pg *Page) track(messages <-chan *rod.Message) {
 	for msg := range messages {
 		var resp proto.NetworkResponseReceived
 		if msg.Load(&resp) {
-			if resp.Type == proto.NetworkResourceTypeDocument && resp.Response != nil {
-				if resp.FrameID == "" || resp.FrameID == pg.mainFrameID {
+			if resp.Response != nil && resp.Response.URL != "" {
+				pg.mu.Lock()
+				pg.responses = append(pg.responses, resp.Response.URL)
+				if resp.Type == proto.NetworkResourceTypeDocument &&
+					(resp.FrameID == "" || resp.FrameID == pg.mainFrameID) {
 					headers := make(map[string]string, len(resp.Response.Headers))
 					for k, v := range resp.Response.Headers {
 						headers[k] = v.Str()
 					}
-					pg.mu.Lock()
 					pg.state.Status = resp.Response.Status
 					pg.state.Headers = headers
 					pg.state.FinalURL = resp.Response.URL
-					pg.mu.Unlock()
 				}
+				pg.mu.Unlock()
 			}
 			continue
 		}
@@ -334,6 +337,43 @@ func (pg *Page) SetState(s State) {
 	pg.mu.Lock()
 	pg.state = State{Status: s.Status, Headers: headers, FinalURL: s.FinalURL}
 	pg.mu.Unlock()
+}
+
+// ResponseIndex returns the number of response URLs observed so far.
+func (pg *Page) ResponseIndex() int {
+	pg.mu.RLock()
+	defer pg.mu.RUnlock()
+	return len(pg.responses)
+}
+
+// WaitForResponse waits for a response URL containing urlContains observed at or after from.
+func (pg *Page) WaitForResponse(ctx context.Context, urlContains string, from int) error {
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if pg.hasResponseSince(urlContains, from) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (pg *Page) hasResponseSince(urlContains string, from int) bool {
+	pg.mu.RLock()
+	defer pg.mu.RUnlock()
+	if from < 0 {
+		from = 0
+	}
+	for i := from; i < len(pg.responses); i++ {
+		if strings.Contains(pg.responses[i], urlContains) {
+			return true
+		}
+	}
+	return false
 }
 
 // URL returns the current document URL, preferring the live location.
