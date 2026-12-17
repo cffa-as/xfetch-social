@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/go-rod/rod/lib/proto"
 )
 
 func TestResponseTracking(t *testing.T) {
@@ -29,5 +31,38 @@ func TestResponseTracking(t *testing.T) {
 	defer cancel2()
 	if err := pg.WaitForResponse(ctx2, "/missing", 0); err == nil {
 		t.Fatal("expected timeout error")
+	}
+}
+
+func TestMainDocumentHeadersSameAndCrossOrigin(t *testing.T) {
+	pg := &Page{
+		headers:    map[string]string{"Authorization": "Bearer secret", "Referer": "https://example.com/"},
+		mainOrigin: "https://example.com",
+	}
+	entries := pg.mainDocumentHeaders(&proto.NetworkRequest{
+		URL:     "https://example.com/page",
+		Headers: proto.NetworkHeaders{},
+	})
+	got := map[string]string{}
+	for _, e := range entries {
+		got[e.Name] = e.Value
+	}
+	if got["Authorization"] != "Bearer secret" || got["Referer"] != "https://example.com/" {
+		t.Fatalf("same-origin headers = %+v", got)
+	}
+
+	entries = pg.mainDocumentHeaders(&proto.NetworkRequest{
+		URL:     "https://other.example/page",
+		Headers: proto.NetworkHeaders{},
+	})
+	got = map[string]string{}
+	for _, e := range entries {
+		got[e.Name] = e.Value
+	}
+	if _, ok := got["Authorization"]; ok {
+		t.Fatalf("cross-origin Authorization leaked: %+v", got)
+	}
+	if got["Referer"] != "https://example.com/" {
+		t.Fatalf("cross-origin Referer missing: %+v", got)
 	}
 }

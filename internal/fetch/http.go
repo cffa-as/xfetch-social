@@ -32,17 +32,7 @@ func (s *Service) fetchHTTP(ctx context.Context, req Request) (interface{}, *API
 		httpReq.Header.Set("User-Agent", ua)
 	}
 
-	client := *s.httpClient
-	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-		if len(via) >= 10 {
-			return errors.New("too many redirects")
-		}
-		if err := validateTargetURL(ctx, next.URL.String()); err != nil {
-			return fmt.Errorf("%w: %v", errRedirectNotAllowed, err)
-		}
-		return nil
-	}
-
+	client := s.httpClientWithRedirects(ctx)
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		if errors.Is(err, errRedirectNotAllowed) {
@@ -126,6 +116,28 @@ func (s *Service) fetchHTTP(ctx context.Context, req Request) (interface{}, *API
 		out.Markdown = &md
 	}
 	return out, nil
+}
+
+func (s *Service) httpClientWithRedirects(ctx context.Context) *http.Client {
+	client := *s.httpClient
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("too many redirects")
+		}
+		if err := validateTargetURL(ctx, next.URL.String()); err != nil {
+			return fmt.Errorf("%w: %v", errRedirectNotAllowed, err)
+		}
+		if len(via) > 0 {
+			prev := via[len(via)-1].URL
+			if !strings.EqualFold(prev.Scheme, next.URL.Scheme) || !strings.EqualFold(prev.Host, next.URL.Host) {
+				next.Header.Del("Authorization")
+				next.Header.Del("Proxy-Authorization")
+				next.Header.Del("Cookie")
+			}
+		}
+		return nil
+	}
+	return &client
 }
 
 func flattenHeaders(h http.Header) map[string]string {

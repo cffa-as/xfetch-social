@@ -75,3 +75,16 @@ func TestScrapeAutoHTTPTransportErrorFallsBackOnlyIfAllowed(t *testing.T) {
 		t.Fatal("expected error with canceled context")
 	}
 }
+
+func TestAutoErrorReportsUsedMode(t *testing.T) {
+	svc := newHTTPTestService(func(r *http.Request) (*http.Response, error) {
+		return response(429, "rate limited", map[string]string{"Retry-After": "3"}), nil
+	})
+	_, apiErr := svc.Scrape(context.Background(), Request{URL: "https://example.com", Format: "html"})
+	if apiErr == nil {
+		t.Fatal("expected error")
+	}
+	if apiErr.UsedMode != fetchModeHTTP {
+		t.Fatalf("used_mode = %q, want http", apiErr.UsedMode)
+	}
+}

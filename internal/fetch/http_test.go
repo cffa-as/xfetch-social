@@ -34,11 +34,12 @@ func response(status int, body string, headers map[string]string) *http.Response
 }
 
 func TestFetchHTTPModeSuccess(t *testing.T) {
-	var gotCookie, gotUA, gotConditional string
+	var gotCookie, gotUA, gotConditional, gotAuth string
 	svc := newHTTPTestService(func(r *http.Request) (*http.Response, error) {
 		gotCookie = r.Header.Get("Cookie")
 		gotUA = r.Header.Get("User-Agent")
 		gotConditional = r.Header.Get("If-None-Match")
+		gotAuth = r.Header.Get("Authorization")
 		return response(200, "<html><body><h1>Hello</h1></body></html>", map[string]string{
 			"Content-Type": "text/html; charset=utf-8",
 			"ETag":         `"v1"`,
@@ -48,7 +49,7 @@ func TestFetchHTTPModeSuccess(t *testing.T) {
 		URL:     "https://example.com/page",
 		Format:  "html",
 		Cookie:  "a=1; b=2",
-		Headers: map[string]string{"If-None-Match": `"v1"`},
+		Headers: map[string]string{"If-None-Match": `"v1"`, "Authorization": "Bearer target-token"},
 	})
 	if apiErr != nil {
 		t.Fatal(apiErr)
@@ -60,8 +61,8 @@ func TestFetchHTTPModeSuccess(t *testing.T) {
 	if resp.Headers["etag"] != `"v1"` || resp.Headers["content_type"] != "text/html; charset=utf-8" {
 		t.Fatalf("unexpected headers: %+v", resp.Headers)
 	}
-	if gotCookie != "a=1; b=2" || gotUA != "xfetch-test-agent" || gotConditional != `"v1"` {
-		t.Fatalf("request headers not forwarded: cookie=%q ua=%q cond=%q", gotCookie, gotUA, gotConditional)
+	if gotCookie != "a=1; b=2" || gotUA != "xfetch-test-agent" || gotConditional != `"v1"` || gotAuth != "Bearer target-token" {
+		t.Fatalf("request headers not forwarded: cookie=%q ua=%q cond=%q auth=%q", gotCookie, gotUA, gotConditional, gotAuth)
 	}
 }
 

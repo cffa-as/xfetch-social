@@ -36,9 +36,10 @@ token 来自服务配置文件 `deploy/config/xfetch-social.yaml` 中的 `token`
 ```http
 Authorization: Bearer <config.token>
 Content-Type: application/json
+X-Request-ID: <optional client request id>
 ```
 
-请求体最大 1MB，不接受未定义的字段。
+请求体最大 1MB，不接受未定义的字段。响应头 `X-Request-ID` 会回传请求 ID；未传或格式非法时由服务端生成。
 
 ### 请求字段
 
@@ -47,7 +48,7 @@ Content-Type: application/json
 | `url` | string | 条件 | - | 目标页面，必须是 `http` / `https`，与 `session_id` 互斥 |
 | `format` | string | 否 | `markdown` | 输出格式：`html` 或 `markdown` |
 | `cookie` | string | 否 | - | Cookie 请求头字符串，按父域注入当前浏览器 context |
-| `headers` | object | 否 | `{}` | 仅允许 `If-None-Match`、`If-Modified-Since` |
+| `headers` | object | 否 | `{}` | 受控的通用请求头；支持 `User-Agent`、`Accept`、`Accept-Language`、`Referer`、`Origin`、`Authorization` 等；禁止 `Cookie`、`Host`、传输层头、代理转发头，最多 50 个 |
 | `actions` | array | 否 | `[]` | 页面动作列表，见下方说明 |
 | `keep_session` | bool | 否 | `false` | 保留浏览器上下文，响应返回 `session_id` |
 | `session_id` | string | 条件 | - | 复用已有 session，与 `url` 互斥 |
@@ -151,7 +152,7 @@ curl -X POST http://127.0.0.1/v1/scrape \
 
 ### 条件请求
 
-`headers` 只支持 `If-None-Match` 和 `If-Modified-Since`。目标页面返回 304 时，响应为：
+`headers` 支持 `If-None-Match` 和 `If-Modified-Since` 条件请求头（也支持其他受控通用请求头）。目标页面返回 304 时，响应为：
 
 ```json
 {
@@ -219,6 +220,8 @@ curl -X POST http://127.0.0.1/v1/scrape \
 ```json
 {
   "success": false,
+  "request_id": "req_7f3c...",
+  "used_mode": "browser",
   "error": {
     "code": "blocked",
     "message": "target page is blocked, login-required, or captcha",
@@ -231,6 +234,8 @@ curl -X POST http://127.0.0.1/v1/scrape \
 
 | 字段 | 说明 |
 |---|---|
+| `request_id` | 请求 ID，与响应头 `X-Request-ID` 一致 |
+| `used_mode` | 进入取页阶段后失败时的实际取页模式：`http` 或 `browser`；参数校验、鉴权等阶段不返回 |
 | `error.code` | 稳定错误码，见下表 |
 | `error.message` | 错误描述 |
 | `error.retryable` | 调用方是否可以重试 |
@@ -258,6 +263,7 @@ curl -X POST http://127.0.0.1/v1/scrape \
 - **超时**：`timeout_ms` 是整个请求的总预算，导航、动作、`wait_ms` 和读取 HTML 共享剩余时间。
 - **渲染等待**：`wait_ms` 在导航和 `actions` 完成后、读取页面内容前额外等待，适合 JS 后渲染页面。
 - **取页模式**：`fetch_mode=auto`（默认）时，未使用 `actions`/`wait_ms`/session 的请求先用 HTTP GET 拉取原始 HTML；若 HTTP 成功返回非空壳页面则直接返回，若页面为空壳（可见文本少于 100 个非空白字符）、被风控拦截或网络层失败且仍有剩余超时，则自动升级为浏览器渲染。`404`/`410`、`429`、目标 `5xx`、响应过大、超时和非法重定向不会升级。显式 `fetch_mode=browser` 始终使用 Chromium；显式 `fetch_mode=http` 只走 HTTP，适合 SSR 页面和静态页面，会校验初始地址和重定向目标，响应体上限 10MB，不支持页面动作和 session。默认选 `auto`：静态/SSR 页面省浏览器，动态页面又能自动兜底；已知是社媒或页面动作场景可显式传 `browser`。
+- **headers**：允许受控的通用请求头，最多 50 个；禁止 `Cookie`、`Set-Cookie`、`Host`、`Content-Length`、`Transfer-Encoding`、`Connection`、`Proxy-*`、`Forwarded`、`X-Forwarded-*` 等。浏览器模式只把自定义头注入主文档请求，HTTP 模式跨域重定向时剥离 `Authorization` 等敏感头。Cookie 仍通过 `cookie` 字段传递。
 - **Cookie**：浏览器模式按可注册父域注入（例如 `www.xiaohongshu.com` 注入到 `.xiaohongshu.com`，IP 和 `localhost` 按 URL 注入）；HTTP 模式直接作为 `Cookie` 请求头发送。
 - **空内容提示**：浏览器模式渲染后可见文本或 HTTP 模式静态 HTML 可见文本少于 100 个非空白字符时，响应会带 `warnings: ["low_visible_content"]`，仍返回成功，由调用方决定是否重试或忽略。
 - **风控识别**：检查 401/403、登录/验证码 host，以及页面正文中的通用验证码/安全验证/访问频繁等文案；会忽略 `<script>` 和 `<style>`，避免正常页面误报。

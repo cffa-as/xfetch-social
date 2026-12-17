@@ -42,9 +42,10 @@ func NewHandler(svc *fetch.Service, token string) *Handler {
 
 type statusWriter struct {
 	http.ResponseWriter
-	status  int
-	wrote   bool
-	errCode string
+	status    int
+	wrote     bool
+	errCode   string
+	requestID string
 }
 
 func (w *statusWriter) WriteHeader(code int) {
@@ -66,8 +67,8 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	rid := newRequestID()
-	rw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+	rid := requestIDFromRequest(r)
+	rw := &statusWriter{ResponseWriter: w, status: http.StatusOK, requestID: rid}
 	rw.Header().Set("X-Request-ID", rid)
 
 	defer func() {
@@ -251,6 +252,8 @@ type errorDetail struct {
 
 type errorResponse struct {
 	Success   bool        `json:"success"`
+	RequestID string      `json:"request_id,omitempty"`
+	UsedMode  string      `json:"used_mode,omitempty"`
 	Error     errorDetail `json:"error"`
 	Status    int         `json:"status,omitempty"`
 	SessionID string      `json:"session_id,omitempty"`
@@ -259,7 +262,9 @@ type errorResponse struct {
 func (h *Handler) writeError(w *statusWriter, e *fetch.APIError) {
 	w.errCode = e.Code
 	resp := errorResponse{
-		Success: false,
+		Success:   false,
+		RequestID: w.requestID,
+		UsedMode:  e.UsedMode,
 		Error: errorDetail{
 			Code:         e.Code,
 			Message:      e.Message,
@@ -303,8 +308,34 @@ func (h *Handler) logRequest(rid string, r *http.Request, w *statusWriter, dur t
 	h.logMu.Unlock()
 }
 
+func requestIDFromRequest(r *http.Request) string {
+	id := r.Header.Get("X-Request-ID")
+	if validRequestID(id) {
+		return id
+	}
+	return newRequestID()
+}
+
+func validRequestID(id string) bool {
+	if len(id) < 1 || len(id) > 128 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		switch c {
+		case '-', '.', '_', '~':
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func newRequestID() string {
-	buf := make([]byte, 8)
+	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
 		return fmt.Sprintf("req_%x", time.Now().UnixNano())
 	}

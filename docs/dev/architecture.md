@@ -269,7 +269,7 @@ Authorization: Bearer <config.token>
 - `url` 与 `session_id` 互斥；
 - `close_session` 必须带 `session_id`，不能和 `actions`、`keep_session` 同时使用；
 - `url` 只允许 `http` / `https`，并拒绝 loopback/private/link-local/metadata 地址；
-- `headers` 只允许 `If-None-Match`、`If-Modified-Since`；
+- `headers` 允许受控通用请求头，禁止 `Cookie`、`Host`、传输层头、代理转发头；浏览器模式只注入主文档请求，HTTP 模式跨域重定向剥离敏感头；
 - `actions` 只允许白名单动作：`click`、`fill`、`press`、`scroll`、`wait_for_selector`、`wait_for_response`；
 - `timeout_ms` 是**整个请求的总超时预算**，导航、Action、`wait_ms`、读取 HTML 共享剩余时间；
 - `wait_ms` 在导航和 Action 完成后、读取 HTML 前额外等待，范围 `0`–`30000`；
@@ -317,6 +317,8 @@ Authorization: Bearer <config.token>
 ```json
 {
   "success": false,
+  "request_id": "req_xxx",
+  "used_mode": "browser",
   "error": {
     "code": "blocked",
     "message": "target page is blocked, login-required, or captcha",

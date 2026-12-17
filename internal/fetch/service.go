@@ -111,16 +111,31 @@ func (s *Service) Scrape(ctx context.Context, req Request) (interface{}, *APIErr
 	timeoutCtx, cancel := context.WithTimeout(ctx, req.timeout())
 	defer cancel()
 	if req.FetchMode == fetchModeHTTP {
-		return s.fetchHTTP(timeoutCtx, req)
+		resp, apiErr := s.fetchHTTP(timeoutCtx, req)
+		if apiErr != nil {
+			apiErr.UsedMode = fetchModeHTTP
+		}
+		return resp, apiErr
 	}
 	if req.FetchMode == fetchModeAuto && !req.needsBrowser() {
 		resp, apiErr := s.fetchHTTP(timeoutCtx, req)
 		if shouldFallbackToBrowser(timeoutCtx, resp, apiErr) {
-			return s.fetchBrowser(timeoutCtx, req)
+			resp, apiErr = s.fetchBrowser(timeoutCtx, req)
+			if apiErr != nil {
+				apiErr.UsedMode = fetchModeBrowser
+			}
+			return resp, apiErr
+		}
+		if apiErr != nil {
+			apiErr.UsedMode = fetchModeHTTP
 		}
 		return resp, apiErr
 	}
-	return s.fetchBrowser(timeoutCtx, req)
+	resp, apiErr := s.fetchBrowser(timeoutCtx, req)
+	if apiErr != nil {
+		apiErr.UsedMode = fetchModeBrowser
+	}
+	return resp, apiErr
 }
 
 func (s *Service) fetchBrowser(ctx context.Context, req Request) (interface{}, *APIError) {
@@ -371,7 +386,7 @@ func (s *Service) checkNotModified(ctx context.Context, req Request) (*ScrapeRes
 	for k, v := range req.Headers {
 		httpReq.Header.Set(k, v)
 	}
-	resp, err := s.httpClient.Do(httpReq)
+	resp, err := s.httpClientWithRedirects(ctx).Do(httpReq)
 	if err != nil {
 		return nil, false
 	}

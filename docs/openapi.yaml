@@ -34,7 +34,7 @@ paths:
 
         - `close_session` 必须配合 `session_id` 使用，且不能同时传入 `actions` 或 `keep_session`
 
-        - `headers` 仅支持 `If-None-Match` 和 `If-Modified-Since`
+        - `headers` 支持受控的通用请求头；`Cookie`、`Host`、传输层头、代理转发头等禁止传入
 
         - `timeout_ms` 为整个请求的总超时预算，导航、页面动作和内容读取共享剩余时间
 
@@ -59,6 +59,11 @@ paths:
       responses:
         '200':
           description: 请求成功：返回页面内容、304 未修改结果或关闭会话结果
+          headers:
+            X-Request-ID:
+              description: 本次请求的 ID
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -93,6 +98,7 @@ paths:
                     markdown: '# Example'
                     not_modified: false
                     session_id: null
+                    used_mode: http
                 not_modified:
                   value:
                     success: true
@@ -174,34 +180,101 @@ components:
       description: 配置文件中的 token，格式为 `Bearer <token>`
   schemas:
     Action:
+      oneOf:
+      - $ref: '#/components/schemas/ClickAction'
+      - $ref: '#/components/schemas/FillAction'
+      - $ref: '#/components/schemas/PressAction'
+      - $ref: '#/components/schemas/ScrollAction'
+      - $ref: '#/components/schemas/WaitForSelectorAction'
+      - $ref: '#/components/schemas/WaitForResponseAction'
+    ActionTimeout:
+      type: integer
+      minimum: 1
+      maximum: 300000
+      description: 单个动作的超时时间；仍受请求 timeout_ms 总预算限制
+    ClickAction:
       type: object
+      additionalProperties: false
       required:
       - type
-      description: 页面动作。每个动作完成后固定等待 200ms，可按需给单个动作设置 timeout_ms。
+      - selector
       properties:
         type:
           type: string
-          enum:
-          - click
-          - fill
-          - press
-          - scroll
-          - wait_for_selector
-          - wait_for_response
-          description: 动作类型
+          const: click
         selector:
           type: string
-          description: CSS 选择器；click、fill、wait_for_selector 必填；scroll 可选；press 可选，填写后先聚焦元素再按键
+          description: CSS 选择器
+        timeout_ms:
+          $ref: '#/components/schemas/ActionTimeout'
+    FillAction:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - selector
+      - value
+      properties:
+        type:
+          type: string
+          const: fill
+        selector:
+          type: string
+          description: CSS 选择器
         value:
           type: string
-          description: fill 的输入值
+          description: 输入值
+        timeout_ms:
+          $ref: '#/components/schemas/ActionTimeout'
+    PressAction:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - key
+      properties:
+        type:
+          type: string
+          const: press
+        selector:
+          type: string
+          description: 可选；填写后先聚焦元素再按键
         key:
           type: string
-          description: press 发送的按键名，如 Enter、Escape、Tab、ArrowDown 或单个字符
+          description: 按键名，如 Enter、Escape、Tab、ArrowDown 或单个字符
+        timeout_ms:
+          $ref: '#/components/schemas/ActionTimeout'
+    ScrollAction:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      properties:
+        type:
+          type: string
+          const: scroll
+        selector:
+          type: string
+          description: 可选；填写后滚动到元素可见
         delta_y:
           type: integer
           default: 800
-          description: scroll 没有 selector 时的垂直滚动距离，正数向下
+          description: 没有 selector 时的垂直滚动距离，正数向下
+        timeout_ms:
+          $ref: '#/components/schemas/ActionTimeout'
+    WaitForSelectorAction:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - selector
+      properties:
+        type:
+          type: string
+          const: wait_for_selector
+        selector:
+          type: string
+          description: CSS 选择器
         state:
           type: string
           enum:
@@ -210,15 +283,24 @@ components:
           - hidden
           - detached
           default: visible
-          description: wait_for_selector 的等待状态
+          description: 等待的元素状态
+        timeout_ms:
+          $ref: '#/components/schemas/ActionTimeout'
+    WaitForResponseAction:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - url_contains
+      properties:
+        type:
+          type: string
+          const: wait_for_response
         url_contains:
           type: string
-          description: wait_for_response 等待的响应 URL 子串；会匹配本次 actions 开始后已收到的响应
+          description: 等待的响应 URL 子串；会匹配本次 actions 开始后已收到的响应
         timeout_ms:
-          type: integer
-          minimum: 1
-          maximum: 300000
-          description: 单个动作的超时时间；仍受请求 timeout_ms 总预算限制
+          $ref: '#/components/schemas/ActionTimeout'
     ScrapeRequest:
       type: object
       additionalProperties: false
@@ -239,7 +321,8 @@ components:
           description: Cookie 请求头字符串，按父域注入当前浏览器 context
         headers:
           type: object
-          description: 仅允许 If-None-Match、If-Modified-Since
+          maxProperties: 50
+          description: 受控的通用请求头；禁止 Cookie、Host、Content-Length、Connection、Transfer-Encoding、Proxy-*、Forwarded、X-Forwarded-* 等；浏览器模式仅作用于主文档
           additionalProperties:
             type: string
         actions:
@@ -376,6 +459,15 @@ components:
         success:
           type: boolean
           const: false
+        request_id:
+          type: string
+          description: 请求 ID，与响应头 X-Request-ID 一致
+        used_mode:
+          type: string
+          enum:
+          - http
+          - browser
+          description: 进入取页阶段后失败时的实际取页模式；参数校验、鉴权等阶段不返回
         error:
           $ref: '#/components/schemas/ErrorDetail'
         status:

@@ -190,6 +190,9 @@ func scrape(client *http.Client, baseURL, token string, payload scrapeRequest) (
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.Header.Get("X-Request-ID") == "" {
+		return nil, fmt.Errorf("HTTP %d: missing X-Request-ID response header", resp.StatusCode)
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
 		return nil, err

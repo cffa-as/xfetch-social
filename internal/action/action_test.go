@@ -32,6 +32,9 @@ func TestValidate(t *testing.T) {
 		{"timeout too small", Action{Type: "click", Selector: str("#user"), TimeoutMs: num(0)}, false},
 		{"unknown type", Action{Type: "eval"}, false},
 		{"removed fill_page", Action{Type: "fill_page", Selector: str("input"), Value: str("x")}, false},
+		{"click with key", Action{Type: "click", Selector: str("#x"), Key: str("Enter")}, false},
+		{"fill with state", Action{Type: "fill", Selector: str("input"), Value: str("x"), State: str("visible")}, false},
+		{"wait response with selector", Action{Type: "wait_for_response", URLContains: str("/api"), Selector: str("#x")}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

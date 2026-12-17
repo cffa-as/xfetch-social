@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os/exec"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -135,9 +137,11 @@ type State struct {
 type Page struct {
 	rodPage   *rod.Page
 	incognito *rod.Browser
-	cleanup   func()
 
 	mainFrameID proto.PageFrameID
+
+	headers    map[string]string
+	mainOrigin string
 
 	proxyUsername string
 	proxyPassword string
@@ -185,9 +189,21 @@ func (m *Manager) NewPage(ctx context.Context, opts PageOptions) (*Page, error) 
 	}
 
 	proxy := m.cfg.Proxy
+	ua := m.cfg.UserAgent
+	documentHeaders := make(map[string]string, len(opts.Headers))
+	for k, v := range opts.Headers {
+		if strings.EqualFold(k, "User-Agent") {
+			if strings.TrimSpace(v) != "" {
+				ua = v
+			}
+			continue
+		}
+		documentHeaders[k] = v
+	}
 	pg := &Page{
 		rodPage:       p,
 		incognito:     incognito,
+		headers:       documentHeaders,
 		proxyUsername: proxy.Username,
 		proxyPassword: proxy.Password,
 		proxyAuth:     proxy.HasAuth(),
@@ -214,21 +230,10 @@ func (m *Manager) NewPage(ctx context.Context, opts PageOptions) (*Page, error) 
 		return fail(fmt.Errorf("set timezone: %w", err))
 	}
 	if err := rp.SetUserAgent(&proto.NetworkSetUserAgentOverride{
-		UserAgent:      m.cfg.UserAgent,
+		UserAgent:      ua,
 		AcceptLanguage: "zh-CN,zh;q=0.9",
 	}); err != nil {
 		return fail(fmt.Errorf("set user agent: %w", err))
-	}
-	if len(opts.Headers) > 0 {
-		dict := make([]string, 0, len(opts.Headers)*2)
-		for k, v := range opts.Headers {
-			dict = append(dict, k, v)
-		}
-		cleanup, err := rp.SetExtraHeaders(dict)
-		if err != nil {
-			return fail(fmt.Errorf("set headers: %w", err))
-		}
-		pg.cleanup = cleanup
 	}
 	if len(opts.Cookies) > 0 {
 		if err := rp.SetCookies(opts.Cookies); err != nil {
@@ -247,9 +252,17 @@ func (m *Manager) NewPage(ctx context.Context, opts PageOptions) (*Page, error) 
 	if err := (proto.NetworkEnable{}).Call(rp); err != nil {
 		return fail(fmt.Errorf("enable network events: %w", err))
 	}
-	if pg.proxyAuth {
-		if err := (proto.FetchEnable{HandleAuthRequests: true}).Call(rp); err != nil {
-			return fail(fmt.Errorf("enable proxy auth handling: %w", err))
+	if len(pg.headers) > 0 || pg.proxyAuth {
+		enable := proto.FetchEnable{HandleAuthRequests: pg.proxyAuth}
+		if len(pg.headers) > 0 && !pg.proxyAuth {
+			enable.Patterns = []*proto.FetchRequestPattern{{
+				URLPattern:   "*",
+				ResourceType: proto.NetworkResourceTypeDocument,
+				RequestStage: proto.FetchRequestStageRequest,
+			}}
+		}
+		if err := enable.Call(rp); err != nil {
+			return fail(fmt.Errorf("enable fetch interception: %w", err))
 		}
 	}
 	return pg, nil
@@ -283,7 +296,7 @@ func (pg *Page) track(messages <-chan *rod.Message) {
 		}
 		var paused proto.FetchRequestPaused
 		if msg.Load(&paused) {
-			_ = (proto.FetchContinueRequest{RequestID: paused.RequestID}).Call(pg.rodPage)
+			pg.continuePaused(paused)
 			continue
 		}
 		var authRequired proto.FetchAuthRequired
@@ -311,6 +324,68 @@ func (pg *Page) track(messages <-chan *rod.Message) {
 			}()
 		}
 	}
+}
+
+func (pg *Page) continuePaused(paused proto.FetchRequestPaused) {
+	req := proto.FetchContinueRequest{RequestID: paused.RequestID}
+	if len(pg.headers) > 0 && paused.Request != nil &&
+		paused.ResourceType == proto.NetworkResourceTypeDocument &&
+		(paused.FrameID == "" || paused.FrameID == pg.mainFrameID) {
+		req.Headers = pg.mainDocumentHeaders(paused.Request)
+	}
+	_ = req.Call(pg.rodPage)
+}
+
+func (pg *Page) mainDocumentHeaders(r *proto.NetworkRequest) []*proto.FetchHeaderEntry {
+	origin := originForURL(r.URL)
+	sameOrigin := true
+	if pg.mainOrigin == "" {
+		pg.mainOrigin = origin
+	} else if origin != pg.mainOrigin {
+		sameOrigin = false
+	}
+
+	merged := make(map[string]string, len(r.Headers)+len(pg.headers))
+	for k, v := range r.Headers {
+		merged[k] = v.Str()
+	}
+	for k, v := range pg.headers {
+		if !sameOrigin && isSensitiveHeader(k) {
+			continue
+		}
+		for existing := range merged {
+			if strings.EqualFold(existing, k) {
+				delete(merged, existing)
+			}
+		}
+		merged[k] = v
+	}
+	keys := make([]string, 0, len(merged))
+	for k := range merged {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	entries := make([]*proto.FetchHeaderEntry, 0, len(keys))
+	for _, k := range keys {
+		entries = append(entries, &proto.FetchHeaderEntry{Name: k, Value: merged[k]})
+	}
+	return entries
+}
+
+func originForURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+}
+
+func isSensitiveHeader(name string) bool {
+	switch strings.ToLower(name) {
+	case "authorization", "proxy-authorization", "cookie", "set-cookie":
+		return true
+	}
+	return false
 }
 
 // State returns a copy of the latest main-frame response state.
@@ -428,9 +503,6 @@ func (pg *Page) Close() error {
 		}
 		if pg.incognito != nil {
 			pg.closeErr = pg.incognito.Close()
-		}
-		if pg.cleanup != nil {
-			pg.cleanup()
 		}
 	})
 	return pg.closeErr

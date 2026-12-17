@@ -118,7 +118,7 @@ Authorization: Bearer <config.token>
 | `url` | 目标页面，与 `session_id` 互斥 |
 | `format` | `html` 或 `markdown`（默认 `markdown`） |
 | `cookie` | 可选，Cookie 请求头字符串 |
-| `headers` | 可选，仅允许 `If-None-Match` / `If-Modified-Since` |
+| `headers` | 可选，受控的通用请求头；禁止 `Cookie`、`Host`、传输层头、代理转发头，详见 API 文档 |
 | `actions` | 可选，页面动作列表 |
 | `keep_session` | 保留 session，响应返回 `session_id` |
 | `session_id` | 复用已有 session |

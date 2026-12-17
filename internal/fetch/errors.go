@@ -9,6 +9,7 @@ type APIError struct {
 	TargetStatus int
 	RetryAfterS  int
 	SessionID    string
+	UsedMode     string
 }
 
 func (e *APIError) Error() string {

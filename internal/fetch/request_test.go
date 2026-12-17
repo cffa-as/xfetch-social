@@ -38,7 +38,11 @@ func TestValidateRequest(t *testing.T) {
 		{"localhost", Request{URL: "http://localhost/"}},
 		{"private", Request{URL: "http://10.0.0.1/"}},
 		{"metadata", Request{URL: "http://169.254.169.254/latest"}},
-		{"bad header", Request{URL: "https://example.com", Headers: map[string]string{"Authorization": "x"}}},
+		{"bad header cookie", Request{URL: "https://example.com", Headers: map[string]string{"Cookie": "a=1"}}},
+		{"bad header host", Request{URL: "https://example.com", Headers: map[string]string{"Host": "evil.com"}}},
+		{"bad header forwarded", Request{URL: "https://example.com", Headers: map[string]string{"X-Forwarded-For": "1.2.3.4"}}},
+		{"bad header name", Request{URL: "https://example.com", Headers: map[string]string{"Bad Name": "x"}}},
+		{"bad header value", Request{URL: "https://example.com", Headers: map[string]string{"X-Test": "a\r\nb"}}},
 		{"bad format", Request{URL: "https://example.com", Format: "text"}},
 		{"timeout too small", Request{URL: "https://example.com", TimeoutMs: intPtr(999)}},
 		{"timeout too large", Request{URL: "https://example.com", TimeoutMs: intPtr(300001)}},
@@ -62,14 +66,20 @@ func TestValidateRequest(t *testing.T) {
 
 func TestValidateAllowsConditionalHeaders(t *testing.T) {
 	r := Request{
-		URL:     "https://example.com/page",
-		Format:  "html",
-		Headers: map[string]string{"If-None-Match": `"v1"`, "if-modified-since": "Wed, 21 Oct 2015 07:28:00 GMT"},
+		URL:    "https://example.com/page",
+		Format: "html",
+		Headers: map[string]string{
+			"If-None-Match":     `"v1"`,
+			"if-modified-since": "Wed, 21 Oct 2015 07:28:00 GMT",
+			"Authorization":     "Bearer target-token",
+			"User-Agent":        "Custom UA",
+			"Referer":           "https://example.com/",
+		},
 	}
 	if apiErr := r.Validate(context.Background()); apiErr != nil {
 		t.Fatal(apiErr)
 	}
-	if len(r.Headers) != 2 {
+	if len(r.Headers) != 5 {
 		t.Fatalf("headers lost: %+v", r.Headers)
 	}
 }

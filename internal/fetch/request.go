@@ -13,10 +13,12 @@ import (
 )
 
 const (
-	defaultTimeoutMs = 60000
-	minTimeoutMs     = 1000
-	maxTimeoutMs     = 300000
-	maxWaitMs        = 30000
+	defaultTimeoutMs    = 60000
+	minTimeoutMs        = 1000
+	maxTimeoutMs        = 300000
+	maxWaitMs           = 30000
+	maxHeaderCount      = 50
+	maxHeaderValueBytes = 8192
 
 	fetchModeAuto    = "auto"
 	fetchModeBrowser = "browser"
@@ -89,11 +91,19 @@ func (r *Request) Validate(ctx context.Context) *APIError {
 			return badParams("sessions require browser rendering")
 		}
 	}
+	if len(r.Headers) > maxHeaderCount {
+		return badParams(fmt.Sprintf("headers must contain at most %d entries", maxHeaderCount))
+	}
 	headers := make(map[string]string, len(r.Headers))
 	for k, v := range r.Headers {
-		lower := strings.ToLower(k)
-		if lower != "if-none-match" && lower != "if-modified-since" {
-			return badParams("only If-None-Match and If-Modified-Since headers are allowed")
+		if !isValidHeaderName(k) {
+			return badParams("invalid header name")
+		}
+		if strings.ContainsAny(v, "\r\n") || len(v) > maxHeaderValueBytes {
+			return badParams(fmt.Sprintf("invalid value for header %s", k))
+		}
+		if isDeniedHeader(strings.ToLower(k)) {
+			return badParams(fmt.Sprintf("header %s is not allowed", k))
 		}
 		headers[k] = v
 	}
@@ -123,6 +133,52 @@ func (r *Request) Validate(ctx context.Context) *APIError {
 		}
 	}
 	return nil
+}
+
+func isValidHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		switch c {
+		case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+var deniedHeaders = map[string]bool{
+	"cookie":              true,
+	"set-cookie":          true,
+	"host":                true,
+	"content-length":      true,
+	"transfer-encoding":   true,
+	"connection":          true,
+	"keep-alive":          true,
+	"te":                  true,
+	"trailer":             true,
+	"upgrade":             true,
+	"proxy-connection":    true,
+	"proxy-authorization": true,
+	"proxy-authenticate":  true,
+	"forwarded":           true,
+	"x-real-ip":           true,
+	"x-client-ip":         true,
+	"true-client-ip":      true,
+	"via":                 true,
+}
+
+func isDeniedHeader(lower string) bool {
+	if deniedHeaders[lower] {
+		return true
+	}
+	return lower == "x-forwarded" || strings.HasPrefix(lower, "proxy-") || strings.HasPrefix(lower, "x-forwarded-")
 }
 
 func badParams(msg string) *APIError {

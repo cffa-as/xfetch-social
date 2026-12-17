@@ -47,9 +47,15 @@ func Validate(a Action) error {
 		if !nonEmpty(a.Selector) {
 			return errors.New("click requires selector")
 		}
+		if err := rejectFields(a, "value", "key", "delta_y", "state", "url_contains"); err != nil {
+			return err
+		}
 	case "fill":
 		if !nonEmpty(a.Selector) || a.Value == nil {
 			return errors.New("fill requires selector and value")
+		}
+		if err := rejectFields(a, "key", "delta_y", "state", "url_contains"); err != nil {
+			return err
 		}
 	case "press":
 		if !nonEmpty(a.Key) {
@@ -58,9 +64,15 @@ func Validate(a Action) error {
 		if _, err := keyForName(*a.Key); err != nil {
 			return err
 		}
+		if err := rejectFields(a, "value", "delta_y", "state", "url_contains"); err != nil {
+			return err
+		}
 	case "scroll":
 		if !nonEmpty(a.Selector) && (a.DeltaY == nil || *a.DeltaY == 0) {
 			return errors.New("scroll requires selector or delta_y")
+		}
+		if err := rejectFields(a, "value", "key", "state", "url_contains"); err != nil {
+			return err
 		}
 	case "wait_for_selector":
 		if !nonEmpty(a.Selector) {
@@ -71,14 +83,47 @@ func Validate(a Action) error {
 				return err
 			}
 		}
+		if err := rejectFields(a, "value", "key", "delta_y", "url_contains"); err != nil {
+			return err
+		}
 	case "wait_for_response":
 		if !nonEmpty(a.URLContains) {
 			return errors.New("wait_for_response requires url_contains")
+		}
+		if err := rejectFields(a, "selector", "value", "key", "delta_y", "state"); err != nil {
+			return err
 		}
 	default:
 		return fmt.Errorf("unsupported action type: %s", a.Type)
 	}
 	return nil
+}
+
+func rejectFields(a Action, fields ...string) error {
+	for _, field := range fields {
+		if actionHasField(a, field) {
+			return fmt.Errorf("%s does not support field %s", a.Type, field)
+		}
+	}
+	return nil
+}
+
+func actionHasField(a Action, field string) bool {
+	switch field {
+	case "selector":
+		return a.Selector != nil
+	case "value":
+		return a.Value != nil
+	case "key":
+		return a.Key != nil
+	case "delta_y":
+		return a.DeltaY != nil
+	case "state":
+		return a.State != nil
+	case "url_contains":
+		return a.URLContains != nil
+	}
+	return false
 }
 
 func validateWaitState(state string) error {

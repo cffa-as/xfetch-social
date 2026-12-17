@@ -201,3 +201,58 @@ func TestStatusShowsInflightTask(t *testing.T) {
 		t.Fatalf("unexpected limits: %+v", body)
 	}
 }
+
+func TestRequestIDReusesValidInboundAndGeneratesFallback(t *testing.T) {
+	h, _ := newTestHandler(t)
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/scrape", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer test-token")
+	req.Header.Set("X-Request-ID", "req_client-123")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if got := rec.Header().Get("X-Request-ID"); got != "req_client-123" {
+		t.Fatalf("X-Request-ID = %q", got)
+	}
+	var body errorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.RequestID != "req_client-123" {
+		t.Fatalf("body request_id = %q", body.RequestID)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/v1/scrape", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer test-token")
+	req.Header.Set("X-Request-ID", "bad id!")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	got := rec.Header().Get("X-Request-ID")
+	if !strings.HasPrefix(got, "req_") || got == "bad id!" {
+		t.Fatalf("generated X-Request-ID = %q", got)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.RequestID != got {
+		t.Fatalf("body request_id = %q, header = %q", body.RequestID, got)
+	}
+}
+
+func TestErrorResponseIncludesUsedMode(t *testing.T) {
+	rec := httptest.NewRecorder()
+	rw := &statusWriter{ResponseWriter: rec, requestID: "req_mode"}
+	h, _ := newTestHandler(t)
+	h.writeError(rw, &fetch.APIError{
+		HTTPStatus: 403,
+		Code:       "blocked",
+		Message:    "blocked",
+		UsedMode:   "http",
+	})
+	var body errorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.UsedMode != "http" || body.RequestID != "req_mode" {
+		t.Fatalf("unexpected error response: %+v", body)
+	}
+}
