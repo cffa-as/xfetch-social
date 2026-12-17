@@ -122,6 +122,7 @@ Authorization: Bearer <config.token>
 | `session_id` | 复用已有 session |
 | `close_session` | 关闭 session，需带 `session_id` |
 | `timeout_ms` | 整个请求的总超时预算，默认 `60000`，范围 `1000`–`300000` |
+| `wait_ms` | 导航和页面动作完成后、读取内容前额外等待，默认 `0`，范围 `0`–`30000` |
 
 ## 配置
 

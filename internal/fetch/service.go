@@ -21,6 +21,41 @@ import (
 	"github.com/cffa-as/xfetch-social/internal/session"
 )
 
+const lowVisibleContentThreshold = 100
+
+func waitBeforeRead(ctx context.Context, waitMs int) error {
+	if waitMs <= 0 {
+		return nil
+	}
+	t := time.NewTimer(time.Duration(waitMs) * time.Millisecond)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func contentWarning(status, visibleTextLen int, ok bool) string {
+	if !ok || status == http.StatusNoContent || visibleTextLen >= lowVisibleContentThreshold {
+		return ""
+	}
+	return "low_visible_content"
+}
+
+func applyContentWarnings(resp *ScrapeResponse, page *browser.Page, ctx context.Context) {
+	if resp == nil || page == nil {
+		return
+	}
+	evalCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	n, ok := page.VisibleTextLength(evalCtx)
+	if warning := contentWarning(resp.Status, n, ok); warning != "" {
+		resp.Warnings = append(resp.Warnings, warning)
+	}
+}
+
 // Service owns the scrape use case.
 type Service struct {
 	cfg        config.Config
@@ -157,6 +192,9 @@ func (s *Service) fetchNew(ctx context.Context, req Request) (interface{}, *APIE
 			finalURL = u
 		}
 	}
+	if err := waitBeforeRead(ctx, req.WaitMs); err != nil {
+		return nil, timeoutError("request timed out while waiting before read", "")
+	}
 
 	html, err := page.HTMLWithRetry(ctx)
 	if err != nil {
@@ -187,6 +225,7 @@ func (s *Service) fetchNew(ctx context.Context, req Request) (interface{}, *APIE
 		}
 		resp.Markdown = &md
 	}
+	applyContentWarnings(resp, page, ctx)
 
 	if req.KeepSession {
 		id := newSessionID()
@@ -249,6 +288,9 @@ func (s *Service) continueSession(ctx context.Context, req Request) (interface{}
 			return nil, actionError(err, ctx, req.SessionID)
 		}
 	}
+	if err := waitBeforeRead(ctx, req.WaitMs); err != nil {
+		return nil, timeoutError("request timed out while waiting before read", req.SessionID)
+	}
 	state := sess.Page.State()
 	status := state.Status
 	if status == 0 {
@@ -297,6 +339,7 @@ func (s *Service) continueSession(ctx context.Context, req Request) (interface{}
 		}
 		resp.Markdown = &md
 	}
+	applyContentWarnings(resp, sess.Page, ctx)
 	return resp, nil
 }
 

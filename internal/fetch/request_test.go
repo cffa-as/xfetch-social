@@ -42,6 +42,8 @@ func TestValidateRequest(t *testing.T) {
 		{"bad format", Request{URL: "https://example.com", Format: "text"}},
 		{"timeout too small", Request{URL: "https://example.com", TimeoutMs: intPtr(999)}},
 		{"timeout too large", Request{URL: "https://example.com", TimeoutMs: intPtr(300001)}},
+		{"wait_ms negative", Request{URL: "https://example.com", WaitMs: -1}},
+		{"wait_ms too large", Request{URL: "https://example.com", WaitMs: 30001}},
 		{"bad action", Request{URL: "https://example.com", Actions: []action.Action{{Type: "click"}}}},
 	}
 	for _, tc := range bad {
@@ -93,5 +95,30 @@ func TestSlimHeadersAndRetryAfter(t *testing.T) {
 	}
 	if retryAfter(h) != 7 || retryAfter(map[string]string{"retry-after": "bad"}) != 0 {
 		t.Fatal("unexpected retry-after parsing")
+	}
+}
+
+func TestValidateAllowsWaitMs(t *testing.T) {
+	r := Request{URL: "https://example.com/page", WaitMs: 2000}
+	if apiErr := r.Validate(context.Background()); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if r.WaitMs != 2000 {
+		t.Fatalf("wait_ms lost: %d", r.WaitMs)
+	}
+}
+
+func TestContentWarning(t *testing.T) {
+	if got := contentWarning(200, 89, true); got != "low_visible_content" {
+		t.Fatalf("got %q", got)
+	}
+	if got := contentWarning(200, lowVisibleContentThreshold, true); got != "" {
+		t.Fatalf("got %q", got)
+	}
+	if got := contentWarning(200, 0, false); got != "" {
+		t.Fatalf("got %q", got)
+	}
+	if got := contentWarning(204, 0, true); got != "" {
+		t.Fatalf("got %q", got)
 	}
 }

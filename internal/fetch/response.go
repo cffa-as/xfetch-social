@@ -10,6 +10,7 @@ type ScrapeResponse struct {
 	Markdown    *string           `json:"markdown"`
 	NotModified bool              `json:"not_modified"`
 	SessionID   *string           `json:"session_id"`
+	Warnings    []string          `json:"warnings,omitempty"`
 }
 
 // CloseResponse is returned when close_session is requested.

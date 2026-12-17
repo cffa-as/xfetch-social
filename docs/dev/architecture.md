@@ -258,7 +258,8 @@ Authorization: Bearer <config.token>
   "keep_session": false,
   "session_id": null,
   "close_session": false,
-  "timeout_ms": 60000
+  "timeout_ms": 60000,
+  "wait_ms": 0
 }
 ```
 
@@ -269,7 +270,8 @@ Authorization: Bearer <config.token>
 - `url` 只允许 `http` / `https`，并拒绝 loopback/private/link-local/metadata 地址；
 - `headers` 只允许 `If-None-Match`、`If-Modified-Since`；
 - `actions` 只允许白名单动作：`click`、`scroll`、`fill_page`、`enter`、`wait`；
-- `timeout_ms` 是**整个请求的总超时预算**，导航、Action、读取 HTML 共享剩余时间。
+- `timeout_ms` 是**整个请求的总超时预算**，导航、Action、`wait_ms`、读取 HTML 共享剩余时间；
+- `wait_ms` 在导航和 Action 完成后、读取 HTML 前额外等待，范围 `0`–`30000`。
 
 成功响应：
 
@@ -286,7 +288,8 @@ Authorization: Bearer <config.token>
   "html": "...",
   "markdown": null,
   "not_modified": false,
-  "session_id": null
+  "session_id": null,
+  "warnings": []
 }
 ```
 
@@ -295,6 +298,7 @@ Authorization: Bearer <config.token>
 - `format=html`：返回 `html`，`markdown=null`；
 - `format=markdown`：返回 `markdown`，`html=null`；
 - `not_modified=true`：`html=null`，`markdown=null`；
+- `warnings` 仅在存在提示时出现；渲染后可见文本少于 100 个非空白字符时返回 `low_visible_content`，不影响 `success`；
 - `close_session=true`：
 
 ```json

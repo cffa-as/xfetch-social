@@ -36,6 +36,8 @@ paths:
 
         - `timeout_ms` 为整个请求的总超时预算，导航、页面动作和内容读取共享剩余时间
 
+        - `wait_ms` 在导航和页面动作完成后、读取内容前额外等待，计入 `timeout_ms` 总预算
+
         - 目标地址不能是 localhost、私网、回环、链路本地或云元数据地址
 
         '
@@ -245,6 +247,12 @@ components:
           maximum: 300000
           default: 60000
           description: 整个请求的总超时预算
+        wait_ms:
+          type: integer
+          minimum: 0
+          maximum: 30000
+          default: 0
+          description: 导航和页面动作完成后、读取内容前额外等待的毫秒数，计入 timeout_ms 总预算
     ScrapeResponse:
       type: object
       description: 页面抓取或会话操作成功时的响应
@@ -286,6 +294,11 @@ components:
           - string
           - 'null'
           description: 保留或复用 session 时返回
+        warnings:
+          type: array
+          description: 非致命提示；low_visible_content 表示渲染后可见文本过少，页面可能是空壳
+          items:
+            type: string
     CloseResponse:
       type: object
       description: 关闭会话成功时的响应

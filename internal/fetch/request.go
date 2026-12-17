@@ -16,6 +16,7 @@ const (
 	defaultTimeoutMs = 60000
 	minTimeoutMs     = 1000
 	maxTimeoutMs     = 300000
+	maxWaitMs        = 30000
 )
 
 // Request is the JSON request body for POST /v1/scrape.
@@ -29,6 +30,7 @@ type Request struct {
 	Actions      []action.Action   `json:"actions,omitempty"`
 	CloseSession bool              `json:"close_session,omitempty"`
 	TimeoutMs    *int              `json:"timeout_ms,omitempty"`
+	WaitMs       int               `json:"wait_ms,omitempty"`
 }
 
 func (r *Request) timeoutMs() int {
@@ -55,6 +57,9 @@ func (r *Request) Validate(ctx context.Context) *APIError {
 		if ms < minTimeoutMs || ms > maxTimeoutMs {
 			return badParams(fmt.Sprintf("timeout_ms must be between %d and %d", minTimeoutMs, maxTimeoutMs))
 		}
+	}
+	if r.WaitMs < 0 || r.WaitMs > maxWaitMs {
+		return badParams(fmt.Sprintf("wait_ms must be between 0 and %d", maxWaitMs))
 	}
 	headers := make(map[string]string, len(r.Headers))
 	for k, v := range r.Headers {

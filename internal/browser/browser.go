@@ -150,6 +150,19 @@ type Page struct {
 	closeErr  error
 }
 
+// VisibleTextLength returns the rendered visible text length outside whitespace.
+// It is best-effort and returns ok=false when evaluation fails.
+func (p *Page) VisibleTextLength(ctx context.Context) (int, bool) {
+	res, err := p.rodPage.Context(ctx).Eval(`() => {
+		if (!document.body) return 0;
+		return (document.body.innerText || '').replace(/\s+/g, '').length;
+	}`)
+	if err != nil || res == nil {
+		return 0, false
+	}
+	return res.Value.Int(), true
+}
+
 // NewPage creates an isolated incognito context/page and applies page settings.
 // Response tracking is started before this method returns.
 func (m *Manager) NewPage(ctx context.Context, opts PageOptions) (*Page, error) {

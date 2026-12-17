@@ -51,6 +51,7 @@ Content-Type: application/json
 | `session_id` | string | 条件 | - | 复用已有 session，与 `url` 互斥 |
 | `close_session` | bool | 否 | `false` | 关闭 session，必须带 `session_id`，不能与 `actions`、`keep_session` 同时使用 |
 | `timeout_ms` | int | 否 | `60000` | 整个请求的总超时预算，范围 `1000`–`300000` |
+| `wait_ms` | int | 否 | `0` | 导航和页面动作完成后、读取内容前额外等待的毫秒数，范围 `0`–`30000`，计入 `timeout_ms` 总预算 |
 
 `url` 和 `session_id` 至少提供一个。
 
@@ -191,6 +192,7 @@ curl -X POST http://127.0.0.1/v1/scrape \
 | `markdown` | `format=markdown` 时的 Markdown；否则为 `null` |
 | `not_modified` | 条件请求命中 304 时为 `true` |
 | `session_id` | 保留或复用时返回 session ID，否则为 `null` |
+| `warnings` | 可选，非致命提示数组；`low_visible_content` 表示渲染后可见文本过少，页面可能是空壳；没有提示时不返回 |
 
 `close_session=true` 的响应：
 
@@ -242,7 +244,9 @@ curl -X POST http://127.0.0.1/v1/scrape \
 
 ### 行为说明
 
-- **超时**：`timeout_ms` 是整个请求的总预算，导航、动作和读取 HTML 共享剩余时间。
+- **超时**：`timeout_ms` 是整个请求的总预算，导航、动作、`wait_ms` 和读取 HTML 共享剩余时间。
+- **渲染等待**：`wait_ms` 在导航和 `actions` 完成后、读取页面内容前额外等待，适合 JS 后渲染页面。
+- **空内容提示**：渲染后可见文本少于 100 个非空白字符时，响应会带 `warnings: ["low_visible_content"]`，仍返回成功，由调用方决定是否重试或忽略。
 - **Cookie**：域名按可注册父域注入（例如 `www.xiaohongshu.com` 注入到 `.xiaohongshu.com`）；IP 和 `localhost` 按 URL 注入。
 - **风控识别**：检查 401/403、登录/验证码 host，以及页面正文中的通用验证码/安全验证/访问频繁等文案；会忽略 `<script>` 和 `<style>`，避免正常页面误报。
 - **地址限制**：拒绝 `localhost`、私网、回环、链路本地和 metadata 等目标地址。
