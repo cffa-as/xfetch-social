@@ -65,6 +65,50 @@ Content-Type: application/json
 
 >`/v2/scrape` 的对外契约保持兼容，迁移自 `xfetch-lite`。
 
+### `GET /metrics`
+
+需要与 `/v2/scrape` 相同的 Bearer token，返回 Prometheus 文本格式指标：
+
+- `xfetch_inflight_requests`：当前处理中的 `/v2/scrape` 请求数
+- `xfetch_sessions` / `xfetch_max_sessions`：当前会话数和上限
+- `xfetch_concurrency_in_use` / `xfetch_max_concurrency`：当前并发占用和上限
+- `xfetch_scrape_success_total` / `xfetch_scrape_errors_total{code=...}`：抓取成功和错误数
+- `xfetch_http_requests_total{method,path,status}`：HTTP 请求数
+- `xfetch_http_request_duration_seconds`：HTTP 请求耗时直方图
+
+```bash
+curl -H "Authorization: Bearer <config.token>" http://127.0.0.1/metrics
+```
+
+### `GET /status`
+
+需要 Bearer token，返回当前正在处理的请求和会话/并发状态：
+
+```json
+{
+  "ok": true,
+  "inflight_count": 1,
+  "inflight": [
+    {
+      "request_id": "req_xxx",
+      "kind": "scrape_new",
+      "target_host": "www.xiaohongshu.com",
+      "started_at": "2026-12-17T03:30:00Z",
+      "elapsed_ms": 1234
+    }
+  ],
+  "sessions": 0,
+  "max_sessions": 2,
+  "concurrency_in_use": 1,
+  "max_concurrency": 2,
+  "now": "2026-12-17T03:30:01Z"
+}
+```
+
+```bash
+curl -H "Authorization: Bearer <config.token>" http://127.0.0.1/status
+```
+
 ## 配置
 
 服务启动时通过 `-config <path>` 读取 YAML 配置文件，不使用环境变量。YAML 示例见 `deploy/config/xfetch-social.yaml.example`：

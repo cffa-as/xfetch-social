@@ -300,6 +300,44 @@ Content-Type: application/json
 - `retry_after_s` 只在目标站点返回 `Retry-After` 时出现；
 - 风控页识别必须忽略 `<script>`/`<style>` 内容，避免正常页面的隐藏登录弹窗或前端 bundle 误判。
 
+### 5.3 `GET /metrics`
+
+需要 Bearer token，返回 Prometheus 文本格式指标：
+
+- `xfetch_inflight_requests`（当前处理中的 `/v2/scrape` 请求数）
+- `xfetch_sessions` / `xfetch_max_sessions`
+- `xfetch_concurrency_in_use` / `xfetch_max_concurrency`
+- `xfetch_scrape_success_total` / `xfetch_scrape_errors_total{code=...}`
+- `xfetch_http_requests_total{method,path,status}`
+- `xfetch_http_request_duration_seconds` 直方图
+
+日志和指标都不记录 token、Cookie、代理密码和 HTML 正文。
+
+### 5.4 `GET /status`
+
+需要 Bearer token，返回当前正在处理的 scrape 请求列表和会话/并发统计。请求只暴露 `request_id`、类型、目标 host、session_id 和耗时，不返回完整 URL、Cookie 或页面内容；任务结束后自动从列表移除。
+
+```json
+{
+  "ok": true,
+  "inflight_count": 1,
+  "inflight": [
+    {
+      "request_id": "req_xxx",
+      "kind": "scrape_new",
+      "target_host": "example.com",
+      "started_at": "2026-12-17T03:30:00Z",
+      "elapsed_ms": 1234
+    }
+  ],
+  "sessions": 0,
+  "max_sessions": 2,
+  "concurrency_in_use": 1,
+  "max_concurrency": 2,
+  "now": "2026-12-17T03:30:01Z"
+}
+```
+
 ## 6. 请求执行流程
 
 ```mermaid

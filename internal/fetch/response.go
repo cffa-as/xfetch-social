@@ -26,6 +26,14 @@ type HealthResponse struct {
 	MaxSessions int  `json:"max_sessions"`
 }
 
+// Stats is a point-in-time snapshot used by /status and /metrics.
+type Stats struct {
+	Sessions         int
+	MaxSessions      int
+	ConcurrencyInUse int
+	MaxConcurrency   int
+}
+
 func notModifiedResponse(finalURL string, headers map[string]string, sessionID *string) *ScrapeResponse {
 	return &ScrapeResponse{
 		Success:     true,

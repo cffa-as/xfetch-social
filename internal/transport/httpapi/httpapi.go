@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -19,17 +20,24 @@ import (
 
 const maxBodyBytes = 1 << 20
 
-// Handler serves GET /healthz and POST /v2/scrape.
+// Handler serves the health, scrape, metrics and status HTTP endpoints.
 type Handler struct {
-	svc   *fetch.Service
-	token string
+	svc     *fetch.Service
+	token   string
+	metrics *metrics
+	tasks   *taskRegistry
 
 	logMu sync.Mutex
 }
 
 // NewHandler creates the HTTP handler.
 func NewHandler(svc *fetch.Service, token string) *Handler {
-	return &Handler{svc: svc, token: token}
+	return &Handler{
+		svc:     svc,
+		token:   token,
+		metrics: newMetrics(),
+		tasks:   newTaskRegistry(),
+	}
 }
 
 type statusWriter struct {
@@ -72,14 +80,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				})
 			}
 		}
-		h.logRequest(rid, r, rw, time.Since(start))
+		dur := time.Since(start)
+		h.metrics.observeHTTP(r.Method, r.URL.Path, rw.status, dur)
+		h.logRequest(rid, r, rw, dur)
 	}()
 
 	switch r.URL.Path {
 	case "/healthz":
 		h.healthz(rw, r)
 	case "/v2/scrape":
-		h.scrape(rw, r)
+		h.scrape(rw, r, rid)
+	case "/metrics":
+		h.metricsEndpoint(rw, r)
+	case "/status":
+		h.statusEndpoint(rw, r)
 	default:
 		http.NotFound(rw, r)
 	}
@@ -94,18 +108,54 @@ func (h *Handler) healthz(w *statusWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h.svc.Health())
 }
 
-func (h *Handler) scrape(w *statusWriter, r *http.Request) {
+func (h *Handler) metricsEndpoint(w *statusWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !h.authorized(r) {
+		h.writeError(w, unauthorizedError())
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, h.metrics.render(h.svc.Stats(), h.tasks.count()))
+}
+
+func (h *Handler) statusEndpoint(w *statusWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !h.authorized(r) {
+		h.writeError(w, unauthorizedError())
+		return
+	}
+	now := time.Now()
+	stats := h.svc.Stats()
+	inflight := h.tasks.snapshot(now)
+	writeJSON(w, http.StatusOK, statusResponse{
+		OK:               true,
+		InflightCount:    len(inflight),
+		Inflight:         inflight,
+		Sessions:         stats.Sessions,
+		MaxSessions:      stats.MaxSessions,
+		ConcurrencyInUse: stats.ConcurrencyInUse,
+		MaxConcurrency:   stats.MaxConcurrency,
+		Now:              now.UTC().Format(time.RFC3339Nano),
+	})
+}
+
+func (h *Handler) scrape(w *statusWriter, r *http.Request, requestID string) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	if !h.authorized(r) {
-		h.writeError(w, &fetch.APIError{
-			HTTPStatus: http.StatusUnauthorized,
-			Code:       "unauthorized",
-			Message:    "missing or invalid Authorization bearer token",
-		})
+		h.writeError(w, unauthorizedError())
 		return
 	}
 
@@ -119,6 +169,7 @@ func (h *Handler) scrape(w *statusWriter, r *http.Request) {
 		if strings.Contains(err.Error(), "request body too large") {
 			msg = "request body too large"
 		}
+		h.metrics.observeScrapeError("bad_params")
 		h.writeError(w, &fetch.APIError{
 			HTTPStatus: http.StatusBadRequest,
 			Code:       "bad_params",
@@ -128,6 +179,7 @@ func (h *Handler) scrape(w *statusWriter, r *http.Request) {
 	}
 	var extra interface{}
 	if err := dec.Decode(&extra); err != io.EOF {
+		h.metrics.observeScrapeError("bad_params")
 		h.writeError(w, &fetch.APIError{
 			HTTPStatus: http.StatusBadRequest,
 			Code:       "bad_params",
@@ -136,12 +188,45 @@ func (h *Handler) scrape(w *statusWriter, r *http.Request) {
 		return
 	}
 
+	kind := "scrape_new"
+	if req.SessionID != "" {
+		if req.CloseSession {
+			kind = "session_close"
+		} else {
+			kind = "session_continue"
+		}
+	}
+	targetHost := ""
+	if req.URL != "" {
+		if u, err := url.Parse(req.URL); err == nil {
+			targetHost = u.Hostname()
+		}
+	}
+	h.tasks.add(inflightTask{
+		RequestID:  requestID,
+		Kind:       kind,
+		TargetHost: targetHost,
+		SessionID:  req.SessionID,
+		StartedAt:  time.Now(),
+	})
+	defer h.tasks.remove(requestID)
+
 	result, apiErr := h.svc.Scrape(r.Context(), req)
 	if apiErr != nil {
+		h.metrics.observeScrapeError(apiErr.Code)
 		h.writeError(w, apiErr)
 		return
 	}
+	h.metrics.observeScrapeSuccess()
 	writeJSON(w, http.StatusOK, result)
+}
+
+func unauthorizedError() *fetch.APIError {
+	return &fetch.APIError{
+		HTTPStatus: http.StatusUnauthorized,
+		Code:       "unauthorized",
+		Message:    "missing or invalid Authorization bearer token",
+	}
 }
 
 func (h *Handler) authorized(r *http.Request) bool {

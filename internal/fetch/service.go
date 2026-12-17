@@ -58,6 +58,16 @@ func (s *Service) Health() HealthResponse {
 	}
 }
 
+// Stats returns current session and concurrency usage for observability endpoints.
+func (s *Service) Stats() Stats {
+	return Stats{
+		Sessions:         s.sessions.Count(),
+		MaxSessions:      s.sessions.MaxSessions(),
+		ConcurrencyInUse: s.sessions.InUse(),
+		MaxConcurrency:   s.sessions.MaxConcurrency(),
+	}
+}
+
 // Scrape validates and executes one scrape request. ctx is the request context.
 func (s *Service) Scrape(ctx context.Context, req Request) (interface{}, *APIError) {
 	if apiErr := req.Validate(ctx); apiErr != nil {

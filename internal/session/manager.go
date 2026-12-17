@@ -206,6 +206,16 @@ func (m *Manager) MaxSessions() int {
 	return m.cfg.MaxSessions
 }
 
+// InUse returns the number of concurrency slots currently occupied.
+func (m *Manager) InUse() int {
+	return len(m.sem)
+}
+
+// MaxConcurrency returns the configured concurrency cap.
+func (m *Manager) MaxConcurrency() int {
+	return m.cfg.MaxConcurrency
+}
+
 func (m *Manager) reapIdle() {
 	cutoff := time.Now().Add(-time.Duration(m.cfg.SessionIdleSeconds) * time.Second)
 	var expired []*Session
