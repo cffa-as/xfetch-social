@@ -32,7 +32,7 @@ Go 版目标：
 | `go-rod/rod` | 推荐 | 单二进制，直接 CDP，不依赖 Node/Playwright driver；API 足够支撑页面导航、Cookie、点击、输入、等待和获取 HTML |
 | `chromedp` | 备选 | 同样直接 CDP，但低层 API 更啰嗦，动作和会话封装代码更多 |
 | `playwright-go` | 不优先 | 仍需 Playwright driver 和浏览器安装流程，没有达到“Go 单二进制”的主要收益 |
-| 继续 Python | 保留回滚 | 已验证过小红书、B 站、微信文章链路，Go 版完成 parity 前继续保留 |
+| 继续 Python | 保留回滚 | 已验证过小红书、B 站等社媒页面链路，Go 版完成 parity 前继续保留 |
 
 ## 3. 仓库边界与代码结构
 
@@ -130,7 +130,7 @@ deploy/
 
 - Docker 镜像和 compose；
 - `xvfb-run` 启动参数；
-- `/opt/xfetch-social`、Chromium 路径、内存限制等机器配置；
+- 容器内路径、Chromium 路径、配置挂载、内存限制等部署配置；
 - 配置模板和真实配置文件的注入方式；
 - 发布、回滚、健康检查脚本。
 
@@ -176,7 +176,7 @@ deploy/
 - `max_sessions`：最多保留的会话数。
 - `session_idle_seconds`：会话空闲回收时间，后台定时清理。
 - session 记录只需要保存 context/page、`last_used` 和互斥锁，不引入正式状态机。
-- 达到 `MAX_SESSIONS` 时优先淘汰最久未使用的空闲 session；如果所有 session 都在执行中，返回 `503 retryable`，不关闭 active session。
+- 达到 `max_sessions` 时优先淘汰最久未使用的空闲 session；如果所有 session 都在执行中，返回 `503 retryable`，不关闭 active session。
 - 同一 session 上的续操作串行执行；`close_session` 等待该 session 当前操作结束。
 
 ## 5. HTTP API 契约
@@ -330,7 +330,7 @@ sequenceDiagram
 - 视口：`1365x900`
 - 语言：`zh-CN`
 - 时区：`Asia/Shanghai`
-- 默认 UA 保持 Chrome 桌面 UA；后续如需微信文章移动端 UA，通过请求级配置扩展，不在第一版硬编码。
+- 默认 UA 由 YAML `user_agent` 配置；不在服务里按站点切换 UA。
 - 页面参数通过 per-context / per-page 的 CDP emulate 设置，不影响其他 session。
 
 ### 6.2 Cookie 注入
@@ -377,14 +377,14 @@ sequenceDiagram
 
 ### 6.7 风控页识别
 
-保留当前 Python 版的判断维度：
+保留通用判断维度，不写站点专用规则：
 
 - HTTP 状态码 401/403；
-- 最终 URL 命中 `/website-login/error`、`error_code=300012`、`error_code=300015` 或登录/验证码 host；
-- HTML 去除 `<script>`/`<style>` 后，命中验证码、安全验证、访问频繁、浏览器环境异常、请切换可靠网络等标记；
+- 最终 URL 命中登录/验证码 host；
+- HTML 去除 `<script>`/`<style>` 后，命中验证码、安全验证、访问频繁、浏览器环境异常、请切换可靠网络等通用标记；
 - 返回 `403 blocked`，`retryable=false`。
 
-所有风控规则集中放在 `internal/blocked`，站点特定规则通过常量表维护。
+所有通用规则集中在 `internal/blocked`。如果某个站点没有命中通用标记，调用方根据返回的 `status` / `html` 自行判断；不向服务增加站点专用规则。
 
 ## 7. 配置
 
@@ -474,12 +474,12 @@ compose 配置包含：
 
 ### 集成测试
 
-- `/healthz` 返回正常，`browser_ok` 正确；
+- `/healthz` 返回正常；
 - `/v2/scrape` 抓取公开页面 HTML / Markdown；
 - `click`、`fill_page`、`enter`、`wait selector`、`wait response`；
 - `keep_session` 续操作和 `close_session`；
-- 并发请求不超 `MAX_CONCURRENCY`；
-- session 满时返回 `too_many_sessions`，不淘汰 active session；
+- 并发请求不超 `max_concurrency`；
+- session 满且无空闲 session 时返回 503 `retryable`，不淘汰 active session；
 - 超时预算覆盖导航 + actions + HTML 读取；
 - 风控页返回 `403 blocked`。
 
@@ -490,6 +490,7 @@ compose 配置包含：
 | 小红书用户搜索 | 搜索页 URL + 企业 Cookie + click `#user` + wait `.user-list-item` | 返回 30 条账号卡片 HTML，含昵称、用户 ID、行业标签、企业认证图标 |
 | 小红书账号主页 | 主页 URL + Cookie | 返回 `basicInfo`、`desc`、`verifyInfo` 等 SSR 数据 |
 | B 站账号资料 | B 站用户页或公开 card 接口 | 能拿到昵称、`official_verify.desc` |
+| 微博账号页 | 微博账号页 URL + 登录态 Cookie（按需 actions） | 返回页面 HTML，能被调用方按微博页面结构解析 |
 | Session 复用 | 先 `keep_session=true`，再带 `session_id` 执行 click | 第二次请求复用同一页面/Cookie 状态 |
 | 失败场景 | 风控页、404、429、超时 | 返回对应错误码且不留下 session/浏览器资源 |
 
