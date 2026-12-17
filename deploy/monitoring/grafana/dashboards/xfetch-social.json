@@ -273,7 +273,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(xfetch_http_requests_total[1m])) by (path, status)",
+          "expr": "sum(rate(xfetch_http_requests_total{path!~\"/healthz|/metrics|/status\"}[1m])) by (path, status)",
           "instant": false,
           "range": true,
           "legendFormat": "{{path}} {{status}}"
@@ -394,7 +394,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum(rate(xfetch_http_request_duration_seconds_bucket[5m])) by (le, path))",
+          "expr": "histogram_quantile(0.95, sum(rate(xfetch_http_request_duration_seconds_bucket{path!~\"/healthz|/metrics|/status\"}[5m])) by (le, path))",
           "instant": false,
           "range": true,
           "legendFormat": "{{path}}"
