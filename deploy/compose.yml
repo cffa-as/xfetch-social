@@ -1,12 +1,12 @@
 services:
   xfetch-social:
     build:
-      context: ../..
-      dockerfile: deploy/docker/Dockerfile
+      context: ..
+      dockerfile: deploy/xfetch/Dockerfile
     image: xfetch-social:local
     restart: unless-stopped
     volumes:
-      - ../config/xfetch-social.yaml:/app/config.yaml:ro
+      - ./config/xfetch-social.yaml:/app/config.yaml:ro
     ports:
       - "80:8080"
     shm_size: "512m"
@@ -14,7 +14,7 @@ services:
 
   docs:
     build:
-      context: ../..
+      context: ..
       dockerfile: deploy/docs/Dockerfile
     image: xfetch-social-docs:local
     restart: unless-stopped
@@ -25,7 +25,7 @@ services:
     image: prom/prometheus:v2.55.1
     restart: unless-stopped
     volumes:
-      - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
     command:
       - --config.file=/etc/prometheus/prometheus.yml

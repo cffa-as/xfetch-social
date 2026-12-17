@@ -68,8 +68,7 @@ xfetch-social/
     action/                  # Action 类型、校验、执行
     blocked/                 # 风控页识别（纯函数优先）
     htmlmd/                  # HTML -> Markdown（封装 github.com/JohannesKaufmann/html-to-markdown v1.6.0）
-    transport/
-      httpapi/               # 路由、鉴权、JSON DTO、错误映射
+    httpapi/                 # 路由、鉴权、JSON DTO、错误映射
   deploy/                    # 部署文件，与代码目录分离
   docs/
     architecture.md
@@ -83,7 +82,7 @@ xfetch-social/
 约束：
 
 - `cmd/xfetch-social/main.go` 不写业务逻辑，只负责组装依赖；
-- `transport/httpapi` 不直接操作浏览器，只调用 `fetch` 用例；
+- `httpapi` 不直接操作浏览器，只调用 `fetch` 用例；
 - `fetch` 负责流程编排，不关心 HTTP 细节；
 - `browser` 封装 Chromium/CDP，后续替换 rod/chromedp 时不影响 HTTP 层；
 - `blocked` 和 `htmlmd` 保持纯函数，方便单测；
@@ -116,9 +115,9 @@ xfetch-social/
 
 ```text
 deploy/
-  docker/
+  compose.yml               # 三个服务：xfetch-social、docs、monitoring
+  xfetch/
     Dockerfile              # xfetch-social 镜像
-    docker-compose.yml      # 三个服务：xfetch-social、docs、monitoring
     entrypoint.sh
   docs/
     Dockerfile              # MkDocs 构建 + nginx 静态文档
@@ -493,9 +492,12 @@ proxy:
 
 ```text
 deploy/
-  docker/Dockerfile
-  docker/docker-compose.yml
-  docker/entrypoint.sh
+  compose.yml
+  xfetch/Dockerfile
+  xfetch/entrypoint.sh
+  docs/Dockerfile
+  docs/mkdocs.yml
+  monitoring/prometheus.yml.example
   config/xfetch-social.yaml.example
   scripts/healthcheck.sh
 ```

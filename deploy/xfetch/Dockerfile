@@ -22,7 +22,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN useradd --create-home --home-dir /home/app --shell /usr/sbin/nologin app
 WORKDIR /app
 COPY --from=build /out/xfetch-social /app/xfetch-social
-COPY deploy/docker/entrypoint.sh /app/entrypoint.sh
+COPY deploy/xfetch/entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/xfetch-social /app/entrypoint.sh \
     && chown -R app:app /app
 

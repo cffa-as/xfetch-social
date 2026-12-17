@@ -29,7 +29,7 @@ internal/action/          # Action 校验与执行
 internal/blocked/         # 通用风控/登录/验证码页识别
 internal/htmlmd/          # HTML -> Markdown
 internal/fetch/           # 抓取用例编排
-internal/transport/httpapi/ # HTTP 路由、鉴权、JSON DTO、错误映射
+internal/httpapi/          # HTTP 路由、鉴权、JSON DTO、错误映射
 deploy/                   # Docker、配置模板、健康检查脚本
 docs/                     # 架构文档
 ```
@@ -167,9 +167,9 @@ make build
 
 ```text
 deploy/
-  docker/
+  compose.yml               # 三个服务：xfetch-social、docs、monitoring
+  xfetch/
     Dockerfile              # xfetch-social 镜像
-    docker-compose.yml      # 三个服务：xfetch-social、docs、monitoring
     entrypoint.sh
   docs/
     Dockerfile              # MkDocs 构建 + nginx 静态文档
@@ -197,7 +197,7 @@ cp deploy/config/xfetch-social.yaml.example deploy/config/xfetch-social.yaml
 cp deploy/monitoring/prometheus.yml.example deploy/monitoring/prometheus.yml
 # 编辑两个文件，把 token 改成同一个真实值
 
-docker compose -f deploy/docker/docker-compose.yml up -d --build
+docker compose -f deploy/compose.yml up -d --build
 ```
 
 `xfetch-social` 容器内会启动 Xvfb 和完整 Chromium；宿主端口 80，`shm_size=512m`，`mem_limit=1200m`。Prometheus 数据保存在 `prometheus-data` volume 中；它的查询界面可用于查看 `xfetch_inflight_requests` 等指标，当前任务明细仍通过 `/status` 接口查看。

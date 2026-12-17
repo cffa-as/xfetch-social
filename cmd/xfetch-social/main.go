@@ -16,8 +16,8 @@ import (
 	"github.com/cffa-as/xfetch-social/internal/browser"
 	"github.com/cffa-as/xfetch-social/internal/config"
 	"github.com/cffa-as/xfetch-social/internal/fetch"
+	"github.com/cffa-as/xfetch-social/internal/httpapi"
 	"github.com/cffa-as/xfetch-social/internal/session"
-	"github.com/cffa-as/xfetch-social/internal/transport/httpapi"
 )
 
 func main() {

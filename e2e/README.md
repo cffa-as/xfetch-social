@@ -20,7 +20,7 @@
 ```bash
 cp deploy/config/xfetch-social.yaml.example deploy/config/xfetch-social.yaml
 # 编辑 deploy/config/xfetch-social.yaml，设置真实 token
-docker compose -f deploy/docker/docker-compose.yml up -d --build
+docker compose -f deploy/compose.yml up -d --build
 ```
 
 然后运行：
