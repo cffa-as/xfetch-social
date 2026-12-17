@@ -11,3 +11,8 @@ enabled = false
 [analytics]
 reporting_enabled = false
 check_for_updates = false
+
+[server]
+domain = 127.0.0.1
+root_url = http://127.0.0.1/monitor/
+serve_from_sub_path = true

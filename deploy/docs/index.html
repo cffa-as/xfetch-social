@@ -8,13 +8,13 @@
       html, body { margin: 0; padding: 0; min-height: 100%; }
       body { background: #ffffff; }
     </style>
-    <script src="/scalar/standalone.js"></script>
+    <script src="./scalar/standalone.js"></script>
   </head>
   <body>
     <div id="app"></div>
     <script>
       window.Scalar.createApiReference('#app', {
-        url: '/openapi.yaml',
+        url: './openapi.yaml',
         withDefaultFonts: false,
         telemetry: false,
         agent: { disabled: true },

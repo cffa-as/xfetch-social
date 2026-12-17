@@ -16,14 +16,15 @@
 
 ## 服务组成
 
-仓库按三个功能模块部署：抓取、文档、监控。其中监控模块由 Prometheus（指标后端）和 Grafana（前端面板）组成，共四个容器：
+仓库按三个功能模块部署：抓取、文档、监控。所有对外访问统一走 `gateway`（nginx）的 80 端口：
 
 | 模块 | 容器服务 | 实现 | 默认地址 |
 |---|---|---|---|
 | 抓取 | `xfetch-social` | Go + Chromium + Xvfb | `http://<host>/` |
-| 文档 | `docs` | OpenAPI + Scalar API Reference + nginx | `http://<host>:8081/` |
-| 监控 | `grafana` | Grafana 面板 | `http://<host>:3000/` |
+| 文档 | `docs` | OpenAPI + Scalar API Reference + nginx | `http://<host>/docs/` |
+| 监控 | `grafana` | Grafana 面板 | `http://<host>/monitor/` |
 | 监控 | `prometheus` | Prometheus 指标后端 | 仅 Compose 内部网络 `prometheus:9090` |
+| 入口 | `gateway` | nginx 反向代理 | `http://<host>/` |
 
 ```mermaid
 flowchart LR
@@ -32,8 +33,11 @@ flowchart LR
     Chromium --> Site[目标站点]
     Prom[prometheus] -->|内部抓取指标| XF
     Grafana[grafana] --> Prom
-    Ops[运维] -->|:3000| Grafana
-    Docs[docs<br/>Scalar] --> Reader[浏览器]
+    Ops[运维] -->|/monitor/| Gateway[gateway<br/>nginx]
+    Gateway --> Grafana
+    Gateway --> Docs[docs<br/>Scalar]
+    Gateway --> XF
+    Docs --> Reader[浏览器]
 ```
 
 ## 核心能力
@@ -71,8 +75,8 @@ docker compose -f deploy/compose.yml up -d --build
 启动后访问：
 
 - API 服务：`http://<host>/`
-- 在线 API 文档（Scalar）：`http://<host>:8081/`
-- 监控面板（Grafana）：`http://<host>:3000/`
+- 在线 API 文档（Scalar）：`http://<host>/docs/`
+- 监控面板（Grafana）：`http://<host>/monitor/`
 
 > **提示**
 >
@@ -93,7 +97,7 @@ curl -X POST http://127.0.0.1/v2/scrape \
 
 ## API 摘要
 
-完整字段、动作语义、响应结构和错误码见 [docs/api.md](docs/api.md) 和 [docs/openapi.yaml](docs/openapi.yaml)；Docker 部署后可在 `http://<host>:8081/` 查看 Scalar 交互式 API 文档。
+完整字段、动作语义、响应结构和错误码见 [docs/api.md](docs/api.md) 和 [docs/openapi.yaml](docs/openapi.yaml)；Docker 部署后可在 `http://<host>/docs/` 查看 Scalar 交互式 API 文档。
 
 | 方法 | 路径 | 鉴权 | 用途 |
 |---|---|---|---|
@@ -167,7 +171,7 @@ proxy:
 
 监控是独立前端页面，不属于使用者 API 文档：
 
-- **Grafana 面板**：`http://<host>:3000/`
+- **Grafana 面板**：`http://<host>/monitor/`
 - `grafana` 已预置 Prometheus 数据源和 `xfetch-social 监控` 面板，登录账号密码来自 `deploy/monitoring/grafana.ini`
 - 面板包含：处理中请求、并发占用、当前 session、5 分钟错误数、HTTP 请求速率、抓取成功/错误速率、P95 耗时、session/并发趋势、错误码分布
 - `prometheus` 在 Compose 内部网络带 Bearer token 抓取指标，不对外暴露
@@ -179,7 +183,8 @@ proxy:
 
 ```text
 deploy/
-  compose.yml               # 四个容器：xfetch-social、docs、prometheus、grafana
+  compose.yml               # xfetch-social、docs、prometheus、grafana、gateway
+  gateway/                  # nginx 反向代理，统一暴露 80 端口
   xfetch/                   # xfetch-social 镜像和启动脚本
   docs/                     # Scalar 静态 API 文档前端
   monitoring/               # Prometheus 配置、Grafana provisioning 和 dashboard
@@ -189,10 +194,11 @@ deploy/
 
 | 服务 | 端口映射 | 关键配置 |
 |---|---|---|
-| `xfetch-social` | `80:8080` | 挂载 `deploy/config/xfetch-social.yaml` 到 `/app/config.yaml`；`shm_size=512m`、`mem_limit=1200m` |
-| `docs` | `8081:80` | 构建 Scalar API Reference，渲染 `docs/openapi.yaml` |
-| `prometheus` | 不对外暴露 | 挂载 `deploy/monitoring/prometheus.yml`；数据保存在 `prometheus-data` volume |
-| `grafana` | `3000:3000` | 挂载 `deploy/monitoring/grafana.ini`、数据源/面板 provisioning 和 dashboard；数据保存在 `grafana-data` volume |
+| `gateway` | `80:80` | nginx 统一入口：`/` → xfetch-social，`/docs/` → docs，`/monitor/` → grafana |
+| `xfetch-social` | 仅内部 `8080` | 挂载 `deploy/config/xfetch-social.yaml` 到 `/app/config.yaml`；`shm_size=512m`、`mem_limit=800m` |
+| `docs` | 仅内部 `80` | 构建 Scalar API Reference，渲染 `docs/openapi.yaml` |
+| `prometheus` | 仅内部 `9090` | 挂载 `deploy/monitoring/prometheus.yml`；数据保存在 `prometheus-data` volume |
+| `grafana` | 仅内部 `3000` | 挂载 `deploy/monitoring/grafana.ini`、数据源/面板 provisioning 和 dashboard；数据保存在 `grafana-data` volume |
 
 ## 文档导航
 

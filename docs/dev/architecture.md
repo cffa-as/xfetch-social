@@ -145,7 +145,8 @@ httpapi -> fetch -> browser / session / action / blocked / htmlmd
 
 ```text
 deploy/
-  compose.yml               # 四个容器：xfetch-social、docs、prometheus、grafana
+  compose.yml               # xfetch-social、docs、prometheus、grafana、gateway
+  gateway/nginx.conf       # nginx 统一入口（/、/docs/、/monitor/）
   xfetch/
     Dockerfile              # xfetch-social 镜像
     entrypoint.sh
@@ -510,14 +511,15 @@ proxy:
 
 ## 9. 部署
 
-`deploy/compose.yml` 按三个功能模块定义四个容器：
+`deploy/compose.yml` 按三个功能模块部署，统一由 `gateway` 暴露 80 端口：
 
 | 容器服务 | 端口 | 说明 |
 |---|---|---|
-| `xfetch-social` | `80:8080` | Go 二进制 + 完整 Chromium + Xvfb + 字体；`shm_size=512m`，`mem_limit=1200m` |
-| `docs` | `8081:80` | Scalar API Reference 渲染 `docs/openapi.yaml`，nginx 提供静态 API 文档 |
+| `gateway` | `80:80` | nginx 反向代理：`/` → `xfetch-social:8080`，`/docs/` → `docs:80`，`/monitor/` → `grafana:3000` |
+| `xfetch-social` | 仅内部 `8080` | Go 二进制 + 完整 Chromium + Xvfb + 字体；`shm_size=512m`，`mem_limit=800m` |
+| `docs` | 仅内部 `80` | Scalar API Reference 渲染 `docs/openapi.yaml`，nginx 提供静态 API 文档 |
 | `prometheus` | 仅内部 `prometheus:9090` | 抓取 `xfetch-social:8080/metrics`，配置 Bearer token |
-| `grafana` | `3000:3000` | 预置 Prometheus 数据源和 `xfetch-social 监控` 面板，管理员配置来自 `grafana.ini` |
+| `grafana` | 仅内部 `3000` | 预置 Prometheus 数据源和 `xfetch-social 监控` 面板，管理员配置来自 `grafana.ini` |
 
 启动入口：
 
@@ -540,7 +542,7 @@ deploy/monitoring/grafana/provisioning -> /etc/grafana/provisioning:ro
 deploy/monitoring/grafana/dashboards -> /etc/grafana/dashboards:ro
 ```
 
-Prometheus 的 `authorization.credentials` 需要和 `xfetch-social.yaml` 的 `token` 保持一致；Prometheus 数据保存在 `prometheus-data` volume，Grafana 数据保存在 `grafana-data` volume。
+Prometheus 的 `authorization.credentials` 需要和 `xfetch-social.yaml` 的 `token` 保持一致；Grafana 的 `root_url` 需要设置为 `http://<host>/monitor/` 并开启 `serve_from_sub_path`；Prometheus 数据保存在 `prometheus-data` volume，Grafana 数据保存在 `grafana-data` volume。
 
 ## 10. 日志与监控
 

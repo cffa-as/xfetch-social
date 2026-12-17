@@ -79,6 +79,7 @@ python3 e2e/search_smoke.py \
 ## 文档与监控服务
 
 - `deploy/docs/Dockerfile` 用 Node 安装固定版本的 `@scalar/api-reference`，nginx 静态提供 Scalar API Reference，数据源是 `docs/openapi.yaml`；
+- `deploy/gateway/nginx.conf` 统一暴露 80 端口：`/` 转发 xfetch-social，`/docs/` 转发 docs，`/monitor/` 转发 grafana；
 - 在线 API 文档面向使用者；`README.md` 是使用者入口；`docs/dev/` 是开发者文档，不进入 `docs` 容器；
 - `deploy/monitoring/` 同时维护 Prometheus 抓取模板和 Grafana provisioning / dashboard JSON；
 - 修改接口时同步更新 `docs/openapi.yaml`、`docs/api.md` 和 README；
