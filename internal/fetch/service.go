@@ -1,0 +1,475 @@
+// Package fetch orchestrates browser fetches, sessions, actions and output formatting.
+package fetch
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/cffa-as/xfetch-social/internal/action"
+	"github.com/cffa-as/xfetch-social/internal/blocked"
+	"github.com/cffa-as/xfetch-social/internal/browser"
+	"github.com/cffa-as/xfetch-social/internal/config"
+	"github.com/cffa-as/xfetch-social/internal/htmlmd"
+	"github.com/cffa-as/xfetch-social/internal/session"
+)
+
+// Service owns the scrape use case.
+type Service struct {
+	cfg      config.Config
+	browser  *browser.Manager
+	sessions *session.Manager
+}
+
+// New creates a fetch service.
+func New(cfg config.Config, b *browser.Manager, sessions *session.Manager) *Service {
+	return &Service{cfg: cfg, browser: b, sessions: sessions}
+}
+
+// Health returns current liveness and session counts.
+func (s *Service) Health() HealthResponse {
+	return HealthResponse{
+		OK:          true,
+		Sessions:    s.sessions.Count(),
+		MaxSessions: s.sessions.MaxSessions(),
+	}
+}
+
+// Scrape validates and executes one scrape request. ctx is the request context.
+func (s *Service) Scrape(ctx context.Context, req Request) (interface{}, *APIError) {
+	if apiErr := req.Validate(ctx); apiErr != nil {
+		return nil, apiErr
+	}
+	timeoutCtx, cancel := context.WithTimeout(ctx, req.timeout())
+	defer cancel()
+	if req.SessionID != "" {
+		return s.continueSession(timeoutCtx, req)
+	}
+	return s.fetchNew(timeoutCtx, req)
+}
+
+func (s *Service) fetchNew(ctx context.Context, req Request) (interface{}, *APIError) {
+	if err := s.sessions.Acquire(ctx); err != nil {
+		return nil, timeoutError("request timed out waiting for a concurrency slot", "")
+	}
+	defer s.sessions.Release()
+
+	cookies, _ := session.ParseCookieHeader(req.Cookie, req.URL)
+	page, err := s.browser.NewPage(ctx, browser.PageOptions{
+		Headers: req.Headers,
+		Cookies: cookies,
+	})
+	if err != nil {
+		if isTimeout(ctx, err) {
+			return nil, timeoutError("browser page setup timed out", "")
+		}
+		return nil, &APIError{
+			HTTPStatus: 502,
+			Code:       "retryable",
+			Message:    "browser setup failed: " + truncate(err.Error(), 200),
+			Retryable:  true,
+		}
+	}
+	keepPage := false
+	defer func() {
+		if !keepPage {
+			_ = page.Close()
+		}
+	}()
+
+	if err := page.Rod().Context(ctx).Navigate(req.URL); err != nil {
+		if len(req.Headers) > 0 && shouldCheckNotModified(err) {
+			if resp, ok := s.checkNotModified(ctx, req); ok {
+				return resp, nil
+			}
+		}
+		if isTimeout(ctx, err) {
+			return nil, timeoutError("navigation timed out", "")
+		}
+		return nil, &APIError{
+			HTTPStatus: 502,
+			Code:       "retryable",
+			Message:    "navigation failed: " + truncate(err.Error(), 200),
+			Retryable:  true,
+		}
+	}
+	waitLoadBestEffort(ctx, page)
+
+	state := page.State()
+	status := state.Status
+	if status == 0 {
+		status = 200
+	}
+	headers := state.Headers
+	finalURL := page.URL(ctx)
+	if finalURL == "" {
+		finalURL = state.FinalURL
+	}
+	if status == 304 {
+		return notModifiedResponse(finalURL, headers, nil), nil
+	}
+
+	if len(req.Actions) > 0 {
+		if err := action.Run(ctx, page.Rod(), req.Actions); err != nil {
+			return nil, actionError(err, ctx, "")
+		}
+		state = page.State()
+		if state.Status != 0 {
+			status = state.Status
+		}
+		if len(state.Headers) > 0 {
+			headers = state.Headers
+		}
+		if u := page.URL(ctx); u != "" {
+			finalURL = u
+		}
+	}
+
+	html, err := page.HTMLWithRetry(ctx)
+	if err != nil {
+		return nil, actionError(err, ctx, "")
+	}
+	if !acceptableStatus(status) {
+		return nil, mapPageError(status, finalURL, headers, html, "")
+	}
+	if blocked.LooksBlocked(status, finalURL, html) {
+		return nil, blockedError(status, "")
+	}
+
+	resp := &ScrapeResponse{
+		Success:     true,
+		Status:      status,
+		FinalURL:    finalURL,
+		Headers:     slimHeaders(headers),
+		NotModified: false,
+		SessionID:   nil,
+	}
+	if req.Format == "html" {
+		h := html
+		resp.HTML = &h
+	} else {
+		md, err := htmlmd.ToMarkdown(html)
+		if err != nil {
+			return nil, &APIError{HTTPStatus: 500, Code: "internal_error", Message: truncate(err.Error(), 300)}
+		}
+		resp.Markdown = &md
+	}
+
+	if req.KeepSession {
+		id := newSessionID()
+		sess := session.NewSession(id, page)
+		evicted, err := s.sessions.Put(sess)
+		if err != nil {
+			if errors.Is(err, session.ErrTooManySessions) {
+				return nil, &APIError{
+					HTTPStatus: 503,
+					Code:       "retryable",
+					Message:    "max sessions reached and all sessions are active",
+					Retryable:  true,
+				}
+			}
+			return nil, &APIError{HTTPStatus: 500, Code: "internal_error", Message: truncate(err.Error(), 300)}
+		}
+		if evicted != nil {
+			_ = evicted.Page.Close()
+		}
+		keepPage = true
+		resp.SessionID = &id
+	}
+	return resp, nil
+}
+
+func (s *Service) continueSession(ctx context.Context, req Request) (interface{}, *APIError) {
+	sess := s.sessions.GetActive(req.SessionID)
+	if sess == nil {
+		return nil, sessionNotFound(req.SessionID)
+	}
+	defer s.sessions.DoneActive(sess)
+
+	if err := s.sessions.Acquire(ctx); err != nil {
+		return nil, timeoutError("request timed out waiting for a concurrency slot", req.SessionID)
+	}
+	defer s.sessions.Release()
+
+	if err := sess.Lock(ctx); err != nil {
+		return nil, timeoutError("session is busy or timed out", req.SessionID)
+	}
+	defer sess.Unlock()
+
+	if sess.Closed() {
+		return nil, sessionNotFound(req.SessionID)
+	}
+	defer s.sessions.Touch(sess)
+
+	if req.CloseSession {
+		removed := s.sessions.Remove(req.SessionID)
+		if removed != nil {
+			_ = removed.Page.Close()
+		} else {
+			_ = sess.Page.Close()
+		}
+		return &CloseResponse{Success: true, Closed: true, SessionID: req.SessionID}, nil
+	}
+
+	if len(req.Actions) > 0 {
+		if err := action.Run(ctx, sess.Page.Rod(), req.Actions); err != nil {
+			return nil, actionError(err, ctx, req.SessionID)
+		}
+	}
+	state := sess.Page.State()
+	status := state.Status
+	if status == 0 {
+		status = 200
+	}
+	headers := state.Headers
+	finalURL := sess.Page.URL(ctx)
+	if finalURL == "" {
+		finalURL = state.FinalURL
+	}
+	sessionID := req.SessionID
+	if status == 304 {
+		return notModifiedResponse(finalURL, headers, &sessionID), nil
+	}
+
+	html, err := sess.Page.HTMLWithRetry(ctx)
+	if err != nil {
+		return nil, actionError(err, ctx, req.SessionID)
+	}
+	if !acceptableStatus(status) {
+		return nil, mapPageError(status, finalURL, headers, html, req.SessionID)
+	}
+	if blocked.LooksBlocked(status, finalURL, html) {
+		return nil, blockedError(status, req.SessionID)
+	}
+
+	resp := &ScrapeResponse{
+		Success:     true,
+		Status:      status,
+		FinalURL:    finalURL,
+		Headers:     slimHeaders(headers),
+		NotModified: false,
+		SessionID:   &sessionID,
+	}
+	if req.Format == "html" {
+		h := html
+		resp.HTML = &h
+	} else {
+		md, err := htmlmd.ToMarkdown(html)
+		if err != nil {
+			return nil, &APIError{
+				HTTPStatus: 500, Code: "internal_error",
+				Message:   truncate(err.Error(), 300),
+				SessionID: req.SessionID,
+			}
+		}
+		resp.Markdown = &md
+	}
+	return resp, nil
+}
+
+func (s *Service) checkNotModified(ctx context.Context, req Request) (*ScrapeResponse, bool) {
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, req.URL, nil)
+	if err != nil {
+		return nil, false
+	}
+	for k, v := range req.Headers {
+		httpReq.Header.Set(k, v)
+	}
+	client := &http.Client{}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotModified {
+		return nil, false
+	}
+	headers := make(map[string]string, len(resp.Header))
+	for k, vals := range resp.Header {
+		if len(vals) > 0 {
+			headers[k] = vals[0]
+		}
+	}
+	return notModifiedResponse(req.URL, headers, nil), true
+}
+
+func waitLoadBestEffort(ctx context.Context, page *browser.Page) {
+	d := 10 * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		if rem := time.Until(deadline); rem < d {
+			d = rem
+		}
+	}
+	if d <= 0 {
+		return
+	}
+	loadCtx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	_ = page.Rod().Context(loadCtx).WaitLoad()
+}
+
+func shouldCheckNotModified(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "ERR_ABORTED") || strings.Contains(msg, "ERR_HTTP_RESPONSE_CODE_FAILURE")
+}
+
+func acceptableStatus(status int) bool {
+	switch status {
+	case 200, 201, 202, 203, 204, 206:
+		return true
+	}
+	return status >= 300 && status < 400
+}
+
+func mapPageError(status int, finalURL string, headers map[string]string, html, sessionID string) *APIError {
+	if status == 401 || status == 403 || blocked.LooksBlocked(status, finalURL, html) {
+		return blockedError(status, sessionID)
+	}
+	if status == 429 {
+		return &APIError{
+			HTTPStatus:   429,
+			Code:         "rate_limited",
+			Message:      "target site rate limited the request",
+			Retryable:    true,
+			TargetStatus: status,
+			RetryAfterS:  retryAfter(headers),
+			SessionID:    sessionID,
+		}
+	}
+	if status == 404 || status == 410 {
+		return &APIError{
+			HTTPStatus:   404,
+			Code:         "not_found",
+			Message:      "target page not found",
+			TargetStatus: status,
+			SessionID:    sessionID,
+		}
+	}
+	if status >= 500 || status == 408 {
+		return &APIError{
+			HTTPStatus:   502,
+			Code:         "retryable",
+			Message:      "target page returned a retryable error",
+			Retryable:    true,
+			TargetStatus: status,
+			SessionID:    sessionID,
+		}
+	}
+	return &APIError{
+		HTTPStatus:   502,
+		Code:         "retryable",
+		Message:      fmt.Sprintf("target page returned HTTP %d", status),
+		Retryable:    true,
+		TargetStatus: status,
+		SessionID:    sessionID,
+	}
+}
+
+func blockedError(status int, sessionID string) *APIError {
+	return &APIError{
+		HTTPStatus:   403,
+		Code:         "blocked",
+		Message:      "target page is blocked, login-required, or captcha",
+		Retryable:    false,
+		TargetStatus: status,
+		SessionID:    sessionID,
+	}
+}
+
+func sessionNotFound(sessionID string) *APIError {
+	return &APIError{
+		HTTPStatus: 404,
+		Code:       "session_not_found",
+		Message:    "browser session not found or already expired",
+		SessionID:  sessionID,
+	}
+}
+
+func timeoutError(message, sessionID string) *APIError {
+	return &APIError{
+		HTTPStatus: 504,
+		Code:       "retryable",
+		Message:    message,
+		Retryable:  true,
+		SessionID:  sessionID,
+	}
+}
+
+func actionError(err error, ctx context.Context, sessionID string) *APIError {
+	if isTimeout(ctx, err) {
+		return &APIError{
+			HTTPStatus: 504,
+			Code:       "retryable",
+			Message:    "action or page read timed out",
+			Retryable:  true,
+			SessionID:  sessionID,
+		}
+	}
+	return &APIError{
+		HTTPStatus: 500,
+		Code:       "internal_error",
+		Message:    truncate(err.Error(), 300),
+		SessionID:  sessionID,
+	}
+}
+
+func isTimeout(ctx context.Context, err error) bool {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "timeout") || strings.Contains(msg, "deadline exceeded")
+}
+
+func slimHeaders(headers map[string]string) map[string]string {
+	return map[string]string{
+		"etag":          headerGet(headers, "etag"),
+		"last_modified": headerGet(headers, "last-modified"),
+		"content_type":  headerGet(headers, "content-type"),
+	}
+}
+
+func headerGet(headers map[string]string, name string) string {
+	for k, v := range headers {
+		if strings.EqualFold(k, name) {
+			return v
+		}
+	}
+	return ""
+}
+
+func retryAfter(headers map[string]string) int {
+	value := strings.TrimSpace(headerGet(headers, "retry-after"))
+	if value == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+func newSessionID() string {
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		return "sess_" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	}
+	return "sess_" + base64.RawURLEncoding.EncodeToString(buf)
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}

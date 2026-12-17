@@ -8,13 +8,31 @@ xfetch 的社媒浏览器变体，面向需要完整浏览器环境、登录态 
 
 ## 特点
 
-- FastAPI + Playwright，对外提供 `/v2/scrape` 和 `/healthz`
+- Go 单二进制实现，使用 `go-rod/rod` 通过 CDP 控制 Chromium
+- 对外提供 `/v2/scrape` 和 `/healthz`
 - 使用完整 Chromium，通过 Xvfb 在 Linux 上运行有头模式
 - 启动参数包含 `--disable-blink-features=AutomationControlled`
 - 统一时区 `Asia/Shanghai`、语言 `zh-CN` 和视口
 - 支持请求级 Cookie 注入，Cookie 按父域设置，适配跨子域登录态
 - 支持基础风控/验证码页面识别
-- 支持浏览器会话复用和简单并发控制
+- 支持浏览器会话复用、简单的空闲回收和全局并发控制
+- 服务保持站点无关：站点 URL、Cookie、动作和解析都由调用方配置提供
+
+## 项目结构
+
+```text
+cmd/xfetch-social/        # 程序入口：读取 -config 并启动服务
+internal/config/          # YAML 配置加载与校验
+internal/browser/         # Chromium 启动、incognito context/page、响应追踪
+internal/session/         # session 池、LRU 淘汰、空闲回收、并发限制、Cookie 注入
+internal/action/          # Action 校验与执行
+internal/blocked/         # 通用风控/登录/验证码页识别
+internal/htmlmd/          # HTML -> Markdown
+internal/fetch/           # 抓取用例编排
+internal/transport/httpapi/ # HTTP 路由、鉴权、JSON DTO、错误映射
+deploy/                   # Docker、配置模板、健康检查脚本
+docs/                     # 架构文档
+```
 
 ## API
 
@@ -36,14 +54,14 @@ Content-Type: application/json
 | 字段 | 说明 |
 | --- | --- |
 | `url` | 要抓取的页面地址 |
-| `format` | `html` 或 `markdown` |
+| `format` | `html` 或 `markdown`（默认 `markdown`） |
 | `cookie` | 可选，Cookie 字符串；按父域注入 |
-| `headers` | 可选，仅允许条件请求相关头 |
-| `actions` | 可选，页面动作列表，如 click / fill_page / enter / wait |
+| `headers` | 可选，仅允许 `If-None-Match` / `If-Modified-Since` |
+| `actions` | 可选，页面动作列表：`click` / `scroll` / `fill_page` / `enter` / `wait` |
 | `keep_session` | 是否保留浏览器会话，返回 `session_id` |
 | `session_id` | 复用已有会话时传入，与 `url` 互斥 |
-| `close_session` | 关闭已有会话 |
-| `timeout_ms` | 页面超时时间 |
+| `close_session` | 关闭已有会话，需带 `session_id` |
+| `timeout_ms` | 整个请求的总超时预算，默认 `60000`，范围 `1000`–`300000` |
 
 >`/v2/scrape` 的对外契约保持兼容，迁移自 `xfetch-lite`。
 
@@ -75,6 +93,19 @@ timezone: "Asia/Shanghai"
 
 真实配置文件不提交到仓库。
 
+## 本地开发
+
+需要 Go 1.18+ 和本机 Chromium（或通过 `chromium_path` 指定）：
+
+```bash
+make lint
+make test
+make build
+./bin/xfetch-social -config deploy/config/xfetch-social.yaml
+```
+
+测试覆盖配置、请求校验、Cookie 父域推导、风控识别、session 淘汰和 HTTP 鉴权/错误响应；浏览器抓取链路需要在带 Chromium/Xvfb 的 Docker 环境中做 smoke test。
+
 ## 部署
 
 推荐使用 Docker。部署文件在 `deploy/` 目录，与 `cmd/`、`internal/` 代码目录分离：
@@ -99,7 +130,9 @@ docker compose -f deploy/docker/docker-compose.yml up -d --build
 
 容器内会启动 Xvfb 和完整 Chromium；默认端口 80，`shm_size=512m`，`mem_limit=1200m`。
 
-真实配置文件不提交到仓库。
+## 回滚说明
+
+仓库暂时保留旧版 Python 实现（`app.py`、`requirements.txt`）一个发布周期，用于 Go 版切换后的回滚；新功能和默认镜像以 Go 版为准。
 
 ## 已知边界
 
