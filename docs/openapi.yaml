@@ -459,7 +459,7 @@ components:
             rate_limited: 目标站点限流
             session_not_found: 会话不存在或已过期
             retryable: 目标页临时错误、导航失败或超时，可重试
-            too_large: 目标页面内容超过大小限制
+            too_large: 目标页面内容超过 10MB 大小限制
             internal_error: 服务内部错误
         message:
           type: string

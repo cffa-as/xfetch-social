@@ -176,6 +176,7 @@ deploy/
 - 一次性请求：创建独立 incognito context/page，请求结束关闭，避免 Cookie 互相污染。
 - `keep_session=true`：保留 context/page，返回 `session_id` 供后续请求复用。
 - 异常路径同样关闭 context/page，不能泄漏浏览器资源。
+- 页面关闭不等待 `TargetDestroyed` 事件，而是带超时调用 `Target.disposeBrowserContext`，失败时回退 `Target.closeTarget`；并发槽在页面清理之前释放。
 - 进程退出：先停止接收新请求，等待在途请求短暂 drain，再关闭 session 和 Chromium。
 
 浏览器启动参数：
@@ -200,6 +201,7 @@ deploy/
 ### 5.3 并发与会话
 
 - `max_concurrency`：全局 semaphore，限制同时执行的页面抓取数；续用 `session_id` 和关闭 session 也占用名额。
+- 请求结束或异常时先释放并发名额，再清理 page/context，避免页面关闭卡住导致并发槽永久占用。
 - `max_sessions`：最多保留的 session 数。
 - `session_idle_seconds`：空闲回收时间，后台定时清理。
 - session 保存 context/page、`last_used`、操作锁和活跃计数，不引入正式状态机。
@@ -209,12 +211,13 @@ deploy/
 ### 5.4 健康检查与异常
 
 - 启动时 Chromium 启动失败：直接退出，由 Docker `restart: unless-stopped` 拉起。
-- 运行期 Chromium 崩溃：当前在途请求失败；无法恢复时进程退出，由 Docker 拉起，不在进程内做复杂 watchdog。
-- `/healthz` 保持简单，无鉴权，用于 Docker HEALTHCHECK：
+- 运行期 Chromium 崩溃：当前在途请求失败；进程内 watchdog 每 15 秒通过 CDP `Browser.getVersion` 检查 Chromium，连续 2 次失败后记录错误并退出，由 Docker 拉起。
+- `/healthz` 无鉴权，用于 Docker HEALTHCHECK；会做一次最多 2 秒的 Chromium CDP ping，浏览器不可用时返回 `503`：
 
 ```json
 {
   "ok": true,
+  "browser_ok": true,
   "sessions": 0,
   "max_sessions": 2
 }
@@ -271,7 +274,7 @@ Authorization: Bearer <config.token>
 - `url` 只允许 `http` / `https`，并拒绝 loopback/private/link-local/metadata 地址；
 - `headers` 允许受控通用请求头，禁止 `Cookie`、`Host`、传输层头、代理转发头；浏览器模式只注入主文档请求，HTTP 模式跨域重定向剥离敏感头；
 - `actions` 只允许白名单动作：`click`、`fill`、`press`、`scroll`、`wait_for_selector`、`wait_for_response`；
-- `timeout_ms` 是**整个请求的总超时预算**，导航、Action、`wait_ms`、读取 HTML 共享剩余时间；
+- `timeout_ms` 是**整个请求的总超时预算**，导航、Action、`wait_ms`、读取 HTML 共享剩余时间；浏览器模式返回的 HTML 超过 10MB 时返回 `413 too_large`；
 - `wait_ms` 在导航和 Action 完成后、读取 HTML 前额外等待，范围 `0`–`30000`；
 - `fetch_mode=auto`（默认）时先 HTTP GET，遇到空壳页面（可见文本少于 100 个非空白字符）、风控拦截或网络层失败且超时预算尚余时升级浏览器；`fetch_mode=http` 时不启动 Chromium，直接 HTTP GET 获取原始 HTML；与 `actions`、`wait_ms`、`keep_session`、`session_id`、`close_session` 互斥，响应体上限 10MB，重定向目标同样做私网地址校验。
 
@@ -342,7 +345,7 @@ Authorization: Bearer <config.token>
 | `rate_limited` | 429 | 目标站点限流，可能带 `retry_after_s` |
 | `session_not_found` | 404 | session 已过期或不存在 |
 | `retryable` | 502/504 | 网络超时、目标 5xx、导航失败、session 忙碌或并发等待超时 |
-| `too_large` | 413 | HTTP 模式响应体超过 10MB |
+| `too_large` | 413 | HTTP 或浏览器模式响应体超过 10MB |
 | `internal_error` | 500 | 服务内部错误 |
 
 风控页识别忽略 `<script>`/`<style>` 内容，避免正常页面中的隐藏弹窗或前端 bundle 误判。
@@ -452,7 +455,9 @@ sequenceDiagram
 - 新 Tab/弹窗不自动切换，避免读到错误页面；
 - `beforeunload` / alert 弹窗自动接受；
 - 下载未做专门处理；
-- 超时或取消时关闭本请求创建的 page/context。
+- 超时或取消时关闭本请求创建的 page/context；
+- 页面响应 URL 追踪只保留最近 1024 条，避免长页面/长会话无限增长；
+- 浏览器模式返回的 HTML 上限 10MB。
 
 ### 7.6 Action 语义
 
@@ -526,7 +531,7 @@ proxy:
 | 容器服务 | 端口 | 说明 |
 |---|---|---|
 | `gateway` | `80:80` | nginx 反向代理：`/` → `xfetch-social:8080`，`/docs/` → `docs:80`，`/monitor/` → `grafana:3000` |
-| `xfetch-social` | 仅内部 `8080` | Go 二进制 + 完整 Chromium + Xvfb + 字体；`shm_size=512m`，`mem_limit=800m` |
+| `xfetch-social` | 仅内部 `8080` | Go 二进制 + 完整 Chromium + Xvfb + 字体；`shm_size=512m`，`mem_limit=1g` |
 | `docs` | 仅内部 `80` | Scalar API Reference 渲染 `docs/openapi.yaml`，nginx 提供静态 API 文档 |
 | `prometheus` | 仅内部 `prometheus:9090` | 抓取 `xfetch-social:8080/metrics`，配置 Bearer token |
 | `grafana` | 仅内部 `3000` | 预置 Prometheus 数据源和 `xfetch-social 监控` 面板，管理员配置来自 `grafana.ini` |

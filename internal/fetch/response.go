@@ -26,6 +26,7 @@ type CloseResponse struct {
 // HealthResponse is returned by GET /healthz.
 type HealthResponse struct {
 	OK          bool `json:"ok"`
+	BrowserOK   bool `json:"browser_ok"`
 	Sessions    int  `json:"sessions"`
 	MaxSessions int  `json:"max_sessions"`
 }
