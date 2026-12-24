@@ -19,9 +19,11 @@ import (
 )
 
 const (
-	viewportWidth  = 1365
-	viewportHeight = 900
-	locale         = "zh-CN"
+	viewportWidth       = 1365
+	viewportHeight      = 900
+	locale              = "zh-CN"
+	pageCloseTimeout    = 3 * time.Second
+	maxTrackedResponses = 1024
 )
 
 // Manager starts and owns the single Chromium instance.
@@ -65,6 +67,7 @@ func (m *Manager) Start() error {
 		Bin(bin).
 		Delete("enable-automation").
 		Set("disable-gpu").
+		Set("disable-dev-shm-usage").
 		Set("disable-blink-features", "AutomationControlled")
 	if server := m.cfg.Proxy.NormalizedServer(); server != "" {
 		l.Proxy(server)
@@ -102,13 +105,77 @@ func (m *Manager) Close() error {
 
 	var err error
 	if b != nil {
-		err = b.Close()
+		done := make(chan error, 1)
+		go func() { done <- b.Close() }()
+		select {
+		case err = <-done:
+		case <-time.After(pageCloseTimeout):
+			err = errors.New("browser close timed out")
+		}
 	}
 	if l != nil {
 		l.Kill()
 		l.Cleanup()
 	}
 	return err
+}
+
+// Ping checks whether Chromium is still reachable over CDP.
+func (m *Manager) Ping(ctx context.Context) error {
+	m.mu.Lock()
+	b := m.browser
+	m.mu.Unlock()
+	if b == nil {
+		return errors.New("browser is not started")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, err := (proto.BrowserGetVersion{}).Call(b.Context(ctx)); err != nil {
+		return fmt.Errorf("chromium ping failed: %w", err)
+	}
+	return nil
+}
+
+// Watch periodically pings Chromium and reports an error after consecutive failures.
+func (m *Manager) Watch(ctx context.Context, interval, timeout time.Duration, maxFailures int) <-chan error {
+	errCh := make(chan error, 1)
+	go func() {
+		if err := watchLoop(ctx, interval, timeout, maxFailures, m.Ping); err != nil {
+			errCh <- err
+		}
+	}()
+	return errCh
+}
+
+func watchLoop(ctx context.Context, interval, timeout time.Duration, maxFailures int, ping func(context.Context) error) error {
+	if maxFailures < 1 {
+		maxFailures = 1
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	failures := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			pingCtx, cancel := context.WithTimeout(ctx, timeout)
+			err := ping(pingCtx)
+			cancel()
+			if err == nil {
+				failures = 0
+				continue
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
+			failures++
+			if failures >= maxFailures {
+				return fmt.Errorf("browser watchdog failed after %d checks: %w", failures, err)
+			}
+		}
+	}
 }
 
 func findChromium() (string, error) {
@@ -147,10 +214,13 @@ type Page struct {
 	proxyPassword string
 	proxyAuth     bool
 
-	mu        sync.RWMutex
-	state     State
-	responses []string
+	mu            sync.RWMutex
+	state         State
+	responses     []string
+	responseCount int
 
+	done      chan struct{}
+	stopTrack sync.Once
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -178,13 +248,13 @@ func (m *Manager) NewPage(ctx context.Context, opts PageOptions) (*Page, error) 
 		return nil, errors.New("browser is not started")
 	}
 
-	incognito, err := root.Incognito()
+	incognito, err := root.Context(ctx).Incognito()
 	if err != nil {
 		return nil, fmt.Errorf("create incognito context: %w", err)
 	}
-	p, err := incognito.Page(proto.TargetCreateTarget{})
+	p, err := incognito.Context(ctx).Page(proto.TargetCreateTarget{})
 	if err != nil {
-		_ = incognito.Close()
+		_ = incognito.Context(ctx).Close()
 		return nil, fmt.Errorf("create page: %w", err)
 	}
 
@@ -207,6 +277,7 @@ func (m *Manager) NewPage(ctx context.Context, opts PageOptions) (*Page, error) 
 		proxyUsername: proxy.Username,
 		proxyPassword: proxy.Password,
 		proxyAuth:     proxy.HasAuth(),
+		done:          make(chan struct{}),
 	}
 	rp := p.Context(ctx)
 
@@ -274,12 +345,22 @@ func (pg *Page) Rod() *rod.Page {
 }
 
 func (pg *Page) track(messages <-chan *rod.Message) {
-	for msg := range messages {
+	for {
+		var msg *rod.Message
+		select {
+		case <-pg.done:
+			return
+		case m, ok := <-messages:
+			if !ok {
+				return
+			}
+			msg = m
+		}
 		var resp proto.NetworkResponseReceived
 		if msg.Load(&resp) {
 			if resp.Response != nil && resp.Response.URL != "" {
 				pg.mu.Lock()
-				pg.responses = append(pg.responses, resp.Response.URL)
+				pg.recordResponseLocked(resp.Response.URL)
 				if resp.Type == proto.NetworkResourceTypeDocument &&
 					(resp.FrameID == "" || resp.FrameID == pg.mainFrameID) {
 					headers := make(map[string]string, len(resp.Response.Headers))
@@ -324,6 +405,21 @@ func (pg *Page) track(messages <-chan *rod.Message) {
 			}()
 		}
 	}
+}
+
+func (pg *Page) recordResponseLocked(url string) {
+	pg.responseCount++
+	pg.responses = append(pg.responses, url)
+	if overflow := len(pg.responses) - maxTrackedResponses; overflow > 0 {
+		pg.responses = append(pg.responses[:0], pg.responses[overflow:]...)
+	}
+}
+
+func (pg *Page) responseTotalLocked() int {
+	if pg.responseCount < len(pg.responses) {
+		return len(pg.responses)
+	}
+	return pg.responseCount
 }
 
 func (pg *Page) continuePaused(paused proto.FetchRequestPaused) {
@@ -418,7 +514,7 @@ func (pg *Page) SetState(s State) {
 func (pg *Page) ResponseIndex() int {
 	pg.mu.RLock()
 	defer pg.mu.RUnlock()
-	return len(pg.responses)
+	return pg.responseTotalLocked()
 }
 
 // WaitForResponse waits for a response URL containing urlContains observed at or after from.
@@ -440,11 +536,18 @@ func (pg *Page) WaitForResponse(ctx context.Context, urlContains string, from in
 func (pg *Page) hasResponseSince(urlContains string, from int) bool {
 	pg.mu.RLock()
 	defer pg.mu.RUnlock()
-	if from < 0 {
-		from = 0
+	total := pg.responseTotalLocked()
+	base := total - len(pg.responses)
+	start := from
+	if start < base {
+		start = base
 	}
-	for i := from; i < len(pg.responses); i++ {
-		if strings.Contains(pg.responses[i], urlContains) {
+	if start < 0 {
+		start = 0
+	}
+	for i := start; i < total; i++ {
+		idx := i - base
+		if idx >= 0 && idx < len(pg.responses) && strings.Contains(pg.responses[idx], urlContains) {
 			return true
 		}
 	}
@@ -495,14 +598,27 @@ func (pg *Page) HTMLWithRetry(ctx context.Context) (string, error) {
 	return "", nil
 }
 
-// Close closes the page and disposes its incognito context. Safe to call repeatedly.
+// Close disposes the incognito context with a bounded timeout. Safe to call repeatedly.
 func (pg *Page) Close() error {
 	pg.closeOnce.Do(func() {
-		if pg.rodPage != nil {
-			_ = pg.rodPage.Close()
-		}
+		pg.stopTrack.Do(func() {
+			if pg.done != nil {
+				close(pg.done)
+			}
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), pageCloseTimeout)
+		defer cancel()
 		if pg.incognito != nil {
-			pg.closeErr = pg.incognito.Close()
+			if err := pg.incognito.Context(ctx).Close(); err == nil {
+				return
+			} else {
+				pg.closeErr = err
+			}
+		}
+		if pg.rodPage != nil {
+			if _, err := (proto.TargetCloseTarget{TargetID: pg.rodPage.TargetID}).Call(pg.rodPage.Context(ctx)); err != nil && pg.closeErr == nil {
+				pg.closeErr = err
+			}
 		}
 	})
 	return pg.closeErr

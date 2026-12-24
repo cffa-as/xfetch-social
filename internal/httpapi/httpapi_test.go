@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cffa-as/xfetch-social/internal/browser"
 	"github.com/cffa-as/xfetch-social/internal/config"
 	"github.com/cffa-as/xfetch-social/internal/fetch"
 	"github.com/cffa-as/xfetch-social/internal/session"
@@ -38,7 +39,28 @@ func TestHealthz(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if !body.OK || body.Sessions != 0 || body.MaxSessions != 2 {
+	if !body.OK || !body.BrowserOK || body.Sessions != 0 || body.MaxSessions != 2 {
+		t.Fatalf("unexpected health body: %+v", body)
+	}
+}
+
+func TestHealthzReportsBrowserDown(t *testing.T) {
+	cfg := config.Default()
+	cfg.Token = "test-token"
+	sessions := session.New(cfg)
+	sessions.StartCleanup()
+	t.Cleanup(sessions.Stop)
+	h := NewHandler(fetch.New(cfg, browser.New(cfg), sessions), cfg.Token)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body fetch.HealthResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.OK || body.BrowserOK {
 		t.Fatalf("unexpected health body: %+v", body)
 	}
 }

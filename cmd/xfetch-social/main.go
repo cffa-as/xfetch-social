@@ -59,13 +59,17 @@ func main() {
 	}()
 	logJSON("info", "xfetch-social started", map[string]interface{}{"bind": cfg.Bind})
 
+	watchdogErr := browserManager.Watch(ctx, 15*time.Second, 3*time.Second, 2)
 	var serveErr error
+	var watchdogFailure error
 	select {
 	case <-ctx.Done():
 	case serveErr = <-errCh:
 		if !errors.Is(serveErr, http.ErrServerClosed) {
 			logJSON("error", "http server stopped", map[string]interface{}{"error": serveErr.Error()})
 		}
+	case watchdogFailure = <-watchdogErr:
+		logJSON("error", "browser watchdog failed", map[string]interface{}{"error": watchdogFailure.Error()})
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -74,7 +78,7 @@ func main() {
 	sessions.Stop()
 	_ = browserManager.Close()
 
-	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+	if watchdogFailure != nil || (serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed)) {
 		os.Exit(1)
 	}
 }

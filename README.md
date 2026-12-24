@@ -199,7 +199,7 @@ deploy/
 | 服务 | 端口映射 | 关键配置 |
 |---|---|---|
 | `gateway` | `80:80` | nginx 统一入口：`/` → xfetch-social，`/docs/` → docs，`/monitor/` → grafana |
-| `xfetch-social` | 仅内部 `8080` | 挂载 `deploy/config/xfetch-social.yaml` 到 `/app/config.yaml`；`shm_size=512m`、`mem_limit=800m` |
+| `xfetch-social` | 仅内部 `8080` | 挂载 `deploy/config/xfetch-social.yaml` 到 `/app/config.yaml`；`shm_size=512m`、`mem_limit=1g` |
 | `docs` | 仅内部 `80` | 构建 Scalar API Reference，渲染 `docs/openapi.yaml` |
 | `prometheus` | 仅内部 `9090` | 挂载 `deploy/monitoring/prometheus.yml`；数据保存在 `prometheus-data` volume |
 | `grafana` | 仅内部 `3000` | 挂载 `deploy/monitoring/grafana.ini`、数据源/面板 provisioning 和 dashboard；数据保存在 `grafana-data` volume |

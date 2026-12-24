@@ -21,7 +21,11 @@ import (
 	"github.com/cffa-as/xfetch-social/internal/session"
 )
 
-const lowVisibleContentThreshold = 100
+const (
+	lowVisibleContentThreshold = 100
+	maxBrowserResponseBytes    = maxHTTPResponseBytes
+	healthPingTimeout          = 2 * time.Second
+)
 
 func waitBeforeRead(ctx context.Context, waitMs int) error {
 	if waitMs <= 0 {
@@ -84,13 +88,29 @@ func New(cfg config.Config, b *browser.Manager, sessions *session.Manager) *Serv
 	}
 }
 
-// Health returns current liveness and session counts.
+// Health returns current liveness and session counts without touching Chromium.
 func (s *Service) Health() HealthResponse {
 	return HealthResponse{
 		OK:          true,
+		BrowserOK:   true,
 		Sessions:    s.sessions.Count(),
 		MaxSessions: s.sessions.MaxSessions(),
 	}
+}
+
+// CheckHealth returns liveness including a bounded Chromium CDP ping.
+func (s *Service) CheckHealth(ctx context.Context) HealthResponse {
+	resp := s.Health()
+	if s.browser == nil {
+		return resp
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, healthPingTimeout)
+	defer cancel()
+	if err := s.browser.Ping(pingCtx); err != nil {
+		resp.OK = false
+		resp.BrowserOK = false
+	}
+	return resp
 }
 
 // Stats returns current session and concurrency usage for observability endpoints.
@@ -149,10 +169,18 @@ func (s *Service) fetchNew(ctx context.Context, req Request) (interface{}, *APIE
 	if err := s.sessions.Acquire(ctx); err != nil {
 		return nil, timeoutError("request timed out waiting for a concurrency slot", "")
 	}
-	defer s.sessions.Release()
+	var page *browser.Page
+	keepPage := false
+	defer func() {
+		// Release the concurrency slot before page cleanup so a stuck close cannot block new requests.
+		s.sessions.Release()
+		if page != nil && !keepPage {
+			_ = page.Close()
+		}
+	}()
 
 	cookies, _ := session.ParseCookieHeader(req.Cookie, req.URL)
-	page, err := s.browser.NewPage(ctx, browser.PageOptions{
+	created, err := s.browser.NewPage(ctx, browser.PageOptions{
 		Headers: req.Headers,
 		Cookies: cookies,
 	})
@@ -167,12 +195,7 @@ func (s *Service) fetchNew(ctx context.Context, req Request) (interface{}, *APIE
 			Retryable:  true,
 		}
 	}
-	keepPage := false
-	defer func() {
-		if !keepPage {
-			_ = page.Close()
-		}
-	}()
+	page = created
 
 	if err := page.Rod().Context(ctx).Navigate(req.URL); err != nil {
 		if len(req.Headers) > 0 && shouldCheckNotModified(err) {
@@ -231,6 +254,9 @@ func (s *Service) fetchNew(ctx context.Context, req Request) (interface{}, *APIE
 	if err != nil {
 		return nil, actionError(err, ctx, "")
 	}
+	if apiErr := browserResponseTooLarge(html); apiErr != nil {
+		return nil, apiErr
+	}
 	if !acceptableStatus(status) {
 		return nil, mapPageError(status, finalURL, headers, html, "")
 	}
@@ -275,7 +301,7 @@ func (s *Service) fetchNew(ctx context.Context, req Request) (interface{}, *APIE
 			return nil, &APIError{HTTPStatus: 500, Code: "internal_error", Message: truncate(err.Error(), 300)}
 		}
 		if evicted != nil {
-			_ = evicted.Page.Close()
+			go func(pg *browser.Page) { _ = pg.Close() }(evicted.Page)
 		}
 		keepPage = true
 		resp.SessionID = &id
@@ -293,7 +319,13 @@ func (s *Service) continueSession(ctx context.Context, req Request) (interface{}
 	if err := s.sessions.Acquire(ctx); err != nil {
 		return nil, timeoutError("request timed out waiting for a concurrency slot", req.SessionID)
 	}
-	defer s.sessions.Release()
+	var closePage *browser.Page
+	defer func() {
+		s.sessions.Release()
+		if closePage != nil {
+			_ = closePage.Close()
+		}
+	}()
 
 	if err := sess.Lock(ctx); err != nil {
 		return nil, timeoutError("session is busy or timed out", req.SessionID)
@@ -308,9 +340,9 @@ func (s *Service) continueSession(ctx context.Context, req Request) (interface{}
 	if req.CloseSession {
 		removed := s.sessions.Remove(req.SessionID)
 		if removed != nil {
-			_ = removed.Page.Close()
+			closePage = removed.Page
 		} else {
-			_ = sess.Page.Close()
+			closePage = sess.Page
 		}
 		return &CloseResponse{Success: true, Closed: true, SessionID: req.SessionID}, nil
 	}
@@ -343,6 +375,10 @@ func (s *Service) continueSession(ctx context.Context, req Request) (interface{}
 	html, err := sess.Page.HTMLWithRetry(ctx)
 	if err != nil {
 		return nil, actionError(err, ctx, req.SessionID)
+	}
+	if apiErr := browserResponseTooLarge(html); apiErr != nil {
+		apiErr.SessionID = req.SessionID
+		return nil, apiErr
 	}
 	if !acceptableStatus(status) {
 		return nil, mapPageError(status, finalURL, headers, html, req.SessionID)
@@ -571,6 +607,17 @@ func newSessionID() string {
 		return "sess_" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	}
 	return "sess_" + base64.RawURLEncoding.EncodeToString(buf)
+}
+
+func browserResponseTooLarge(html string) *APIError {
+	if len(html) <= maxBrowserResponseBytes {
+		return nil
+	}
+	return &APIError{
+		HTTPStatus: http.StatusRequestEntityTooLarge,
+		Code:       "too_large",
+		Message:    fmt.Sprintf("response body exceeds %d bytes", maxBrowserResponseBytes),
+	}
 }
 
 func truncate(s string, n int) string {
