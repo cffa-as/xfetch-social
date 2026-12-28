@@ -44,3 +44,13 @@ func TestCheckHealthReportsBrowserDown(t *testing.T) {
 		t.Fatalf("expected unhealthy browser, got %+v", health)
 	}
 }
+
+func TestSetFormattedContent(t *testing.T) {
+	resp := &ScrapeResponse{}
+	if apiErr := setFormattedContent(resp, formatRaw, `{"ok":true}`, ""); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if resp.Body == nil || *resp.Body != `{"ok":true}` || resp.HTML != nil || resp.Markdown != nil {
+		t.Fatalf("unexpected raw content: %+v", resp)
+	}
+}

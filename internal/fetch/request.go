@@ -23,6 +23,10 @@ const (
 	fetchModeAuto    = "auto"
 	fetchModeBrowser = "browser"
 	fetchModeHTTP    = "http"
+
+	formatHTML     = "html"
+	formatMarkdown = "markdown"
+	formatRaw      = "raw"
 )
 
 // Request is the JSON request body for POST /v1/scrape.
@@ -58,10 +62,12 @@ func (r *Request) timeout() time.Duration {
 // Validate normalizes defaults and checks the request contract.
 func (r *Request) Validate(ctx context.Context) *APIError {
 	if r.Format == "" {
-		r.Format = "markdown"
+		r.Format = formatMarkdown
 	}
-	if r.Format != "html" && r.Format != "markdown" {
-		return badParams("format must be html or markdown")
+	switch r.Format {
+	case formatHTML, formatMarkdown, formatRaw:
+	default:
+		return badParams("format must be html, markdown or raw")
 	}
 	if r.FetchMode == "" {
 		r.FetchMode = fetchModeAuto

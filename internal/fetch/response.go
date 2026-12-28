@@ -8,6 +8,7 @@ type ScrapeResponse struct {
 	Headers     map[string]string `json:"headers"`
 	HTML        *string           `json:"html"`
 	Markdown    *string           `json:"markdown"`
+	Body        *string           `json:"body,omitempty"`
 	NotModified bool              `json:"not_modified"`
 	SessionID   *string           `json:"session_id"`
 	Warnings    []string          `json:"warnings,omitempty"`
