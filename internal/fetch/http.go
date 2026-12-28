@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/cffa-as/xfetch-social/internal/blocked"
-	"github.com/cffa-as/xfetch-social/internal/htmlmd"
 )
 
 const maxHTTPResponseBytes = 10 << 20
@@ -99,21 +98,16 @@ func (s *Service) fetchHTTP(ctx context.Context, req Request) (interface{}, *API
 		SessionID:   nil,
 		UsedMode:    fetchModeHTTP,
 	}
+	ct := strings.ToLower(headerGet(headers, "content-type"))
+	isStructuredNonHTML := strings.Contains(ct, "application/json") || strings.HasPrefix(ct, "text/plain")
 	n := staticVisibleTextLen(html)
-	hasMarkup := hasHTMLMarkup(html)
+	hasMarkup := !isStructuredNonHTML && hasHTMLMarkup(html)
 	out.shellLike = status != http.StatusNoContent && hasMarkup && n < lowVisibleContentThreshold
 	if out.shellLike {
 		out.Warnings = append(out.Warnings, "low_visible_content")
 	}
-	if req.Format == "html" {
-		h := html
-		out.HTML = &h
-	} else {
-		md, err := htmlmd.ToMarkdown(html)
-		if err != nil {
-			return nil, &APIError{HTTPStatus: 500, Code: "internal_error", Message: truncate(err.Error(), 300)}
-		}
-		out.Markdown = &md
+	if apiErr := setFormattedContent(out, req.Format, html, ""); apiErr != nil {
+		return nil, apiErr
 	}
 	return out, nil
 }

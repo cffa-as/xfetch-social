@@ -116,7 +116,7 @@ Authorization: Bearer <config.token>
 | 字段 | 说明 |
 |---|---|
 | `url` | 目标页面，与 `session_id` 互斥 |
-| `format` | `html` 或 `markdown`（默认 `markdown`） |
+| `format` | `html`、`markdown` 或 `raw`（默认 `markdown`；`raw` 原样返回响应体到 `body` 字段） |
 | `cookie` | 可选，Cookie 请求头字符串 |
 | `headers` | 可选，受控的通用请求头；禁止 `Cookie`、`Host`、传输层头、代理转发头，详见 API 文档 |
 | `actions` | 可选，页面动作列表 |

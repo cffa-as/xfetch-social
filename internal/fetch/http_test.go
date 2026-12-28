@@ -2,6 +2,7 @@ package fetch
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -111,5 +112,47 @@ func TestFetchHTTPModeRejectsOversizedBody(t *testing.T) {
 	_, apiErr := svc.fetchHTTP(context.Background(), Request{URL: "https://example.com", Format: "html"})
 	if apiErr == nil || apiErr.Code != "too_large" || apiErr.HTTPStatus != http.StatusRequestEntityTooLarge {
 		t.Fatalf("expected too_large, got %+v", apiErr)
+	}
+}
+
+func TestFetchHTTPModeRawAndJSON(t *testing.T) {
+	payload := `{"code":0,"data":{"note":"<p>hi</p>"}}`
+	svc := newHTTPTestService(func(r *http.Request) (*http.Response, error) {
+		return response(200, payload, map[string]string{
+			"Content-Type": "application/json; charset=utf-8",
+		}), nil
+	})
+	got, apiErr := svc.Scrape(context.Background(), Request{
+		URL:       "https://api.example.com/item?id=1",
+		Format:    formatRaw,
+		FetchMode: fetchModeAuto,
+	})
+	if apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	resp := got.(*ScrapeResponse)
+	if !resp.Success || resp.UsedMode != fetchModeHTTP || resp.Warnings != nil {
+		t.Fatalf("unexpected auto raw json response: %+v", resp)
+	}
+	if resp.Body == nil || *resp.Body != payload || resp.HTML != nil || resp.Markdown != nil {
+		t.Fatalf("unexpected formatted fields: %+v", resp)
+	}
+
+	rawJSON, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawJSON), `"body":`) {
+		t.Fatalf("expected body in raw json, got %s", rawJSON)
+	}
+
+	// Ensure legacy html mode omits "body" for backward compatibility.
+	htmlResp := &ScrapeResponse{Success: true, Status: 200, HTML: strPtr("<p>ok</p>")}
+	htmlJSON, err := json.Marshal(htmlResp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(htmlJSON), `"body"`) {
+		t.Fatalf("expected body to be omitted in html mode, got %s", htmlJSON)
 	}
 }

@@ -165,4 +165,8 @@ func TestValidateAllowsModes(t *testing.T) {
 	if !autoBrowser.needsBrowser() {
 		t.Fatal("wait_ms should force browser in auto mode")
 	}
+	rawReq := Request{URL: "https://api.example.com/data", Format: formatRaw, FetchMode: fetchModeHTTP}
+	if apiErr := rawReq.Validate(context.Background()); apiErr != nil {
+		t.Fatalf("raw format should be valid: %+v", apiErr)
+	}
 }

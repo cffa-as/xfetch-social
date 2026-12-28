@@ -46,7 +46,7 @@ X-Request-ID: <optional client request id>
 | 字段 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---:|---|---|
 | `url` | string | 条件 | - | 目标页面，必须是 `http` / `https`，与 `session_id` 互斥 |
-| `format` | string | 否 | `markdown` | 输出格式：`html` 或 `markdown` |
+| `format` | string | 否 | `markdown` | 输出格式：`html`、`markdown` 或 `raw`（原样返回响应体到 `body` 字段，适合 JSON API/纯文本） |
 | `cookie` | string | 否 | - | Cookie 请求头字符串，按父域注入当前浏览器 context |
 | `headers` | object | 否 | `{}` | 受控的通用请求头；支持 `User-Agent`、`Accept`、`Accept-Language`、`Referer`、`Origin`、`Authorization` 等；禁止 `Cookie`、`Host`、传输层头、代理转发头，最多 50 个 |
 | `actions` | array | 否 | `[]` | 页面动作列表，见下方说明 |
@@ -200,6 +200,7 @@ curl -X POST http://127.0.0.1/v1/scrape \
 | `headers` | 目标主文档的精简响应头：`etag`、`last_modified`、`content_type` |
 | `html` | `format=html` 时的主 frame HTML；否则为 `null` |
 | `markdown` | `format=markdown` 时的 Markdown；否则为 `null` |
+| `body` | 可选，`format=raw` 时原样返回的响应体文本（如 JSON API 原文）；其余格式不返回 |
 | `not_modified` | 条件请求命中 304 时为 `true` |
 | `session_id` | 保留或复用时返回 session ID，否则为 `null` |
 | `warnings` | 可选，非致命提示数组；`low_visible_content` 表示页面可见文本过少，可能是空壳；没有提示时不返回 |
@@ -265,7 +266,7 @@ curl -X POST http://127.0.0.1/v1/scrape \
 - **取页模式**：`fetch_mode=auto`（默认）时，未使用 `actions`/`wait_ms`/session 的请求先用 HTTP GET 拉取原始 HTML；若 HTTP 成功返回非空壳页面则直接返回，若页面为空壳（可见文本少于 100 个非空白字符）、被风控拦截或网络层失败且仍有剩余超时，则自动升级为浏览器渲染。`404`/`410`、`429`、目标 `5xx`、响应过大、超时和非法重定向不会升级。显式 `fetch_mode=browser` 始终使用 Chromium；显式 `fetch_mode=http` 只走 HTTP，适合 SSR 页面和静态页面，会校验初始地址和重定向目标，响应体上限 10MB，不支持页面动作和 session。浏览器模式返回的 HTML 同样限制 10MB。默认选 `auto`：静态/SSR 页面省浏览器，动态页面又能自动兜底；已知是社媒或页面动作场景可显式传 `browser`。
 - **headers**：允许受控的通用请求头，最多 50 个；禁止 `Cookie`、`Set-Cookie`、`Host`、`Content-Length`、`Transfer-Encoding`、`Connection`、`Proxy-*`、`Forwarded`、`X-Forwarded-*` 等。浏览器模式只把自定义头注入主文档请求，HTTP 模式跨域重定向时剥离 `Authorization` 等敏感头。Cookie 仍通过 `cookie` 字段传递。
 - **Cookie**：浏览器模式按可注册父域注入（例如 `www.xiaohongshu.com` 注入到 `.xiaohongshu.com`，IP 和 `localhost` 按 URL 注入）；HTTP 模式直接作为 `Cookie` 请求头发送。
-- **空内容提示**：浏览器模式渲染后可见文本或 HTTP 模式静态 HTML 可见文本少于 100 个非空白字符时，响应会带 `warnings: ["low_visible_content"]`，仍返回成功，由调用方决定是否重试或忽略。
+- **空内容提示**：浏览器模式渲染后可见文本或 HTTP 模式静态 HTML 可见文本少于 100 个非空白字符时，响应会带 `warnings: ["low_visible_content"]`，仍返回成功，由调用方决定是否重试或忽略；HTTP 模式下 `application/json` 和 `text/plain` 响应不触发空壳判断与浏览器升级。
 - **风控识别**：检查 401/403、登录/验证码 host，以及页面正文中的通用验证码/安全验证/访问频繁等文案；会忽略 `<script>` 和 `<style>`，避免正常页面误报。
 - **地址限制**：拒绝 `localhost`、私网、回环、链路本地和 metadata 等目标地址。
 - **页面范围**：只读取主 frame，不合并 iframe；新 Tab/弹窗不自动切换；`beforeunload` / alert 自动接受。

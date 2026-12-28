@@ -78,6 +78,21 @@ paths:
                     not_modified: false
                     session_id: null
                     used_mode: http
+                raw:
+                  value:
+                    success: true
+                    status: 200
+                    final_url: https://api.example.com/item?id=1
+                    headers:
+                      etag: ''
+                      last_modified: ''
+                      content_type: application/json
+                    html: null
+                    markdown: null
+                    body: '{"code":0,"data":{"id":1}}'
+                    not_modified: false
+                    session_id: null
+                    used_mode: http
                 not_modified:
                   value:
                     success: true
@@ -310,11 +325,13 @@ components:
           enum:
           - html
           - markdown
+          - raw
           default: markdown
           description: 返回格式
           x-enum-descriptions:
             html: 返回渲染后的 HTML
             markdown: 转换为 Markdown 后返回
+            raw: 原样返回响应体到 body 字段（适合 JSON API 或纯文本）
         cookie:
           type: string
           description: Cookie 请求头字符串，按父域注入当前浏览器 context
@@ -398,6 +415,11 @@ components:
           - string
           - 'null'
           description: format=markdown 时的 Markdown，否则为 null
+        body:
+          type:
+          - string
+          - 'null'
+          description: format=raw 时原样返回的响应体（仅 format=raw 时返回）
         not_modified:
           type: boolean
           description: 条件请求命中 304 时为 true

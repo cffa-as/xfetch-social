@@ -273,15 +273,8 @@ func (s *Service) fetchNew(ctx context.Context, req Request) (interface{}, *APIE
 		SessionID:   nil,
 		UsedMode:    fetchModeBrowser,
 	}
-	if req.Format == "html" {
-		h := html
-		resp.HTML = &h
-	} else {
-		md, err := htmlmd.ToMarkdown(html)
-		if err != nil {
-			return nil, &APIError{HTTPStatus: 500, Code: "internal_error", Message: truncate(err.Error(), 300)}
-		}
-		resp.Markdown = &md
+	if apiErr := setFormattedContent(resp, req.Format, html, ""); apiErr != nil {
+		return nil, apiErr
 	}
 	applyContentWarnings(resp, page, ctx)
 
@@ -396,19 +389,8 @@ func (s *Service) continueSession(ctx context.Context, req Request) (interface{}
 		SessionID:   &sessionID,
 		UsedMode:    fetchModeBrowser,
 	}
-	if req.Format == "html" {
-		h := html
-		resp.HTML = &h
-	} else {
-		md, err := htmlmd.ToMarkdown(html)
-		if err != nil {
-			return nil, &APIError{
-				HTTPStatus: 500, Code: "internal_error",
-				Message:   truncate(err.Error(), 300),
-				SessionID: req.SessionID,
-			}
-		}
-		resp.Markdown = &md
+	if apiErr := setFormattedContent(resp, req.Format, html, req.SessionID); apiErr != nil {
+		return nil, apiErr
 	}
 	applyContentWarnings(resp, sess.Page, ctx)
 	return resp, nil
@@ -607,6 +589,30 @@ func newSessionID() string {
 		return "sess_" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	}
 	return "sess_" + base64.RawURLEncoding.EncodeToString(buf)
+}
+
+// setFormattedContent populates body, html, or markdown according to the requested format.
+func setFormattedContent(resp *ScrapeResponse, format, raw, sessionID string) *APIError {
+	switch format {
+	case formatRaw:
+		b := raw
+		resp.Body = &b
+	case formatHTML:
+		h := raw
+		resp.HTML = &h
+	default:
+		md, err := htmlmd.ToMarkdown(raw)
+		if err != nil {
+			return &APIError{
+				HTTPStatus: 500,
+				Code:       "internal_error",
+				Message:    truncate(err.Error(), 300),
+				SessionID:  sessionID,
+			}
+		}
+		resp.Markdown = &md
+	}
+	return nil
 }
 
 func browserResponseTooLarge(html string) *APIError {
